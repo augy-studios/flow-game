@@ -194,7 +194,8 @@ function resumeSavedGame() {
     showStartScreen();
     return;
   }
-  const actions = unpackActions(savedGame.packedActions, savedGame.seed.boardSize ** 2);
+  const squareCount = savedGame.seed.boardSize * savedGame.seed.boardSize;
+  const actions = unpackActions(savedGame.packedActions, squareCount);
   if (actions === null) {
     removeSaved(SAVED_GAME_KEY);
     showStartScreen();
@@ -233,8 +234,8 @@ function beginGame(details, earlierActions = []) {
 
 // Playing
 
-// Milliseconds since the level started. It never goes backwards, even if the
-// device's clock is changed.
+// Milliseconds since the level started. It is never earlier than the last
+// action, even if the device's clock is changed.
 function getGameTime() {
   const { actions } = game.state;
   let lastTime = 0;

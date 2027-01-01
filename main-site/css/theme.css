@@ -227,7 +227,7 @@ body.modal-open { overflow: hidden; }
    spans the row beneath them: two equal columns would put the longer label
    in a box too narrow to read at 320px, and the full width row also signals
    this is a different kind of choice, a rule for picking a mode rather than
-   a mode. Omit both rules in an app that ships the two button toggle. */
+   a mode. */
 .mode-btn-wide { grid-column: 1 / -1; }
 .mode-note {
   margin-top: 0.5rem;

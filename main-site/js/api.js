@@ -6,6 +6,9 @@ const CLIENT_KEY = "uwuflow.clientKey";
 const TIMEOUT_MILLISECONDS = 12000;
 // A level should start at once. Without an answer by now it starts offline.
 const START_TIMEOUT_MILLISECONDS = 3500;
+// HTTP statuses that say the server may manage the request later.
+const TOO_MANY_REQUESTS_STATUS = 429;
+const FIRST_SERVER_ERROR_STATUS = 500;
 
 // A refused or failed request. `code` is a short name for the reason and the
 // message can be shown to the player.
@@ -21,7 +24,7 @@ export class ApiError extends Error {
   // Whether the same request could work later: no connection, a busy server or
   // a server that is not set up yet.
   get canRetry() {
-    return this.code === "offline" || this.status === 429 || this.status >= 500;
+    return this.code === "offline" || this.status === TOO_MANY_REQUESTS_STATUS || this.status >= FIRST_SERVER_ERROR_STATUS;
   }
 }
 

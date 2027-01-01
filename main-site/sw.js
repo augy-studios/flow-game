@@ -4,7 +4,7 @@
 // Change the version whenever any file in the list changes, or players keep the
 // old ones.
 
-const VERSION = "v2";
+const VERSION = "v3";
 const CACHE_NAME = `flowgame-offline-${VERSION}`;
 
 const PAGE = "/";
@@ -55,6 +55,7 @@ const FILES = [
 // Installing: save every file, fetched fresh rather than from the browser's own
 // cache, which could still hold old ones.
 self.addEventListener("install", (event) => {
+  // Fetches the whole list and takes over without waiting for old tabs.
   async function saveFiles() {
     const cache = await caches.open(CACHE_NAME);
     const requests = FILES.map((file) => {
@@ -68,6 +69,7 @@ self.addEventListener("install", (event) => {
 
 // Activating: remove the copies an older version saved.
 self.addEventListener("activate", (event) => {
+  // Deletes this game's other caches and takes charge of open pages.
   async function removeOldCaches() {
     for (const cacheName of await caches.keys()) {
       if (cacheName.startsWith("flowgame-offline-") && cacheName !== CACHE_NAME) {
@@ -94,6 +96,7 @@ function isGamePage(pathname) {
   return pathname === "/" || pathname === "/join" || pathname.startsWith("/r/");
 }
 
+// Fetching: serve the game's own pages and files from the saved copy.
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const address = new URL(request.url);

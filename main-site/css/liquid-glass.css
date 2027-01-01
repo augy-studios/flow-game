@@ -1,8 +1,8 @@
-/* Liquid glass, for glass-page.js and liquid-glass.js. Everything waits for
+/* Liquid glass, for glass-page.js and glass-blobs.js. Everything waits for
    the liquid-glass class on the root, so a page's plain CSS glass shows
    until then, on the Low setting, and wherever the liquid cannot run. */
 
-/* ---- content cards: plain, calm surfaces, never glass ---- */
+/* Content cards: plain, calm surfaces, never glass */
 :root {
   --glass-page: color-mix(in srgb, var(--brand, #ccffcc) 10%, var(--bg, #eef2f0));
   --card: color-mix(in srgb, #ffffff 72%, var(--glass-page));
@@ -13,7 +13,7 @@
   --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
-/* ---- the lens: glass over the real page, by glass-page.js ---- */
+/* The lens: glass over the real page, by glass-page.js */
 
 /* The bend, set by the script where the browser can do it. */
 @property --lens-bend {
@@ -113,7 +113,7 @@
   .liquid-glass .glass-backdrop svg { animation-play-state: paused; }
 }
 
-/* ---- drops: buttons that join, stretch and snap, by glass-blobs.js ---- */
+/* Drops: buttons that join, stretch and snap, by glass-blobs.js */
 
 /* The joined shape, on the container's ::before, stands in for the buttons'
    own backgrounds while they move. --drop-path is its outline. */
@@ -154,32 +154,3 @@
   backdrop-filter: none !important;
 }
 .liquid-glass [data-drop=""][data-drop=""] { background: none !important; }
-
-/* ---- glass over a full-screen canvas, by liquid-glass.js ---- */
-
-@property --lg-tint {
-  syntax: "<color>";
-  inherits: false;
-  initial-value: transparent;
-}
-/* How frosted the middle is, in CSS px of blur. */
-@property --lg-frost {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 4;
-}
-.lg-canvas {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-/* The canvas draws all of this now. */
-.liquid-glass [data-lg] {
-  background: transparent !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}

@@ -35,8 +35,10 @@ const MOST_SPEED_BONUS_PERCENT = 200;
 const MOST_LEVEL_BONUS_PERCENT = 100;
 const HINT_COST_PERCENT = 25;
 const LEAST_HINT_PERCENT = 25;
+const MILLISECONDS_PER_SECOND = 1000;
 
-// The extra percentage for how far the player has climbed.
+// The percentage a score is multiplied by for how far the player has climbed:
+// 100 on level 1, then more.
 function getLevelPercent(level) {
   return 100 + Math.min(MOST_LEVEL_BONUS_PERCENT, level - 1);
 }
@@ -56,7 +58,7 @@ function getTurnBonusPercent(turnMilliseconds) {
 
 // The extra percentage for the whole game's time.
 function getSpeedBonusPercent(boardSize, gameMilliseconds) {
-  const fullSpeedMilliseconds = BOARD_RULES[boardSize].fullSpeedSeconds * 1000;
+  const fullSpeedMilliseconds = BOARD_RULES[boardSize].fullSpeedSeconds * MILLISECONDS_PER_SECOND;
   if (gameMilliseconds <= fullSpeedMilliseconds) {
     return MOST_SPEED_BONUS_PERCENT;
   }

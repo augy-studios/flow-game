@@ -21,6 +21,7 @@ async function pruneNowAndThen() {
   }
 }
 
+// Deals a seed for the level and stores when it was dealt.
 export default endpoint("POST", async ({ request, body }) => {
   const clientKey = readClientKey(body.clientKey);
   const { difficulty, level } = body;

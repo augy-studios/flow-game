@@ -5,8 +5,9 @@
 // The origin check stops other websites, not scripts. The rate limit rule set
 // up in the Vercel Firewall for /api/turn is what limits the cost.
 
-// Longer than the longest game session.
-const TTL_SECONDS = 4 * 60 * 60;
+// How long each relay credential stays valid. The page asks for new ones when
+// they near the end.
+const CREDENTIAL_LIFETIME_SECONDS = 4 * 60 * 60;
 const UPSTREAM_TIMEOUT_MILLISECONDS = 8000;
 
 // Builds the Cloudflare address for one TURN key.
@@ -94,7 +95,7 @@ export default async function handler(request, response) {
         Authorization: `Bearer ${apiToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ ttl: TTL_SECONDS }),
+      body: JSON.stringify({ ttl: CREDENTIAL_LIFETIME_SECONDS }),
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MILLISECONDS),
     });
     if (!upstream.ok) {
@@ -107,7 +108,7 @@ export default async function handler(request, response) {
     if (Array.isArray(data.iceServers)) {
       iceServers = data.iceServers;
     }
-    return response.status(200).json({ iceServers: iceServers, ttl: TTL_SECONDS });
+    return response.status(200).json({ iceServers: iceServers, ttl: CREDENTIAL_LIFETIME_SECONDS });
   } catch {
     return response.status(502).json({ error: "upstream" });
   }

@@ -45,6 +45,7 @@ const QUIET_GUEST_MILLISECONDS = 5000;
 // move made, is fetched again.
 const HISTORY_WAIT_MILLISECONDS = 1500;
 const HISTORY_ASK_MILLISECONDS = 1000;
+const MILLISECONDS_PER_SECOND = 1000;
 
 const WAITING_NOTE = "Waiting for the host to start.";
 
@@ -289,7 +290,7 @@ async function startHosting() {
 async function openHost(code) {
   saveText(HOST_CODE_KEY, code);
   host = new Host({
-    maxGuests: MOST_PLAYERS - 1,
+    maximumGuests: MOST_PLAYERS - 1,
     isReturningGuest: (metadata) => {
       return partyGame.findPlayer(metadata.playerId) !== undefined;
     },
@@ -635,13 +636,13 @@ function isPlayerLine(line) {
 }
 
 // Whether the facts about the game itself are complete.
-function isMatchInfo(match) {
+function isMatchComplete(match) {
   return isObject(match) && parseSeed(match.seed) !== null
     && Number.isFinite(match.number) && Number.isFinite(match.time);
 }
 
 // Whether the facts about this player's board are complete.
-function isBoardInfo(board) {
+function isBoardComplete(board) {
   if (!isObject(board) || !Number.isInteger(board.player) || board.player < 0 || board.player >= MOST_PLAYERS) {
     return false;
   }
@@ -671,10 +672,10 @@ function readSnapshot(message) {
   if (phase === "lobby") {
     return message;
   }
-  if (!isMatchInfo(match)) {
+  if (!isMatchComplete(match)) {
     return null;
   }
-  if (board !== null && !isBoardInfo(board)) {
+  if (board !== null && !isBoardComplete(board)) {
     return null;
   }
   return message;
@@ -935,7 +936,8 @@ function drawBoard() {
 // when the board speaks for itself.
 function describeProgress(board, matchTime) {
   if (matchTime < 0) {
-    return `Starting in ${Math.ceil(-matchTime / 1000)}.`;
+    // The time is negative during the countdown.
+    return `Starting in ${Math.ceil(-matchTime / MILLISECONDS_PER_SECOND)}.`;
   }
   if (isAwaitingHistory) {
     return "Getting your board back.";

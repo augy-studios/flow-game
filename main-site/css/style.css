@@ -63,11 +63,17 @@
 }
 .topbar-actions { display: flex; gap: 6px; flex-shrink: 0; }
 
-/* On High the modal is one pane of glass over a dimmed page, so the backdrop
-   itself has no blur of its own. */
+/* On High the modal is one pane of glass over a dimmed page. The backdrop has
+   no blur and never fades by opacity, as either would blank the glass. */
 .liquid-glass .modal-backdrop {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+  transition: background-color 0.2s ease, visibility 0s linear 0s;
+}
+.liquid-glass .modal-backdrop.hidden {
+  opacity: 1;
+  background-color: transparent;
+  transition: background-color 0.18s ease, visibility 0s linear 0.18s;
 }
 
 /* Cards and text */

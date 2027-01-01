@@ -23,13 +23,17 @@ const TURN_FETCH_TIMEOUT_MILLISECONDS = 5000;
 // Relay credentials are thrown away this long before they expire.
 const RELAY_EXPIRY_MARGIN_SECONDS = 10 * 60;
 
+const MILLISECONDS_PER_SECOND = 1000;
+// How many different values one random byte can have.
+const BYTE_VALUE_COUNT = 256;
+
 const FIRST_RECONNECT_DELAY_MILLISECONDS = 1000;
 const LONGEST_RECONNECT_DELAY_MILLISECONDS = 30000;
 // Time given to a last message to leave before the connection is destroyed.
 const FLUSH_DELAY_MILLISECONDS = 1000;
-// The pairing service takes about five seconds to say that a code is wrong.
-// Waiting a little longer keeps wrong codes from asking for the relay.
-const PREFETCH_AFTER_MILLISECONDS = 7000;
+// A direct attempt still trying after this long asks for the relay's details,
+// so that they are ready if it fails.
+const PREFETCH_AFTER_MILLISECONDS = 5000;
 
 const LAST_CODE_KEY = "uwuflow.lastCode";
 const RELAY_CODE_KEY = "uwuflow.relayCode";
@@ -52,11 +56,11 @@ const FULL_MESSAGE = "This session is full.";
 export function generateCode() {
   // Random bytes at or above this limit are skipped, because using them would
   // make some characters more likely than others.
-  const limit = 256 - (256 % CODE_ALPHABET.length);
+  const rejectionLimit = BYTE_VALUE_COUNT - (BYTE_VALUE_COUNT % CODE_ALPHABET.length);
   let code = "";
   while (code.length < CODE_LENGTH) {
     const randomByte = crypto.getRandomValues(new Uint8Array(1))[0];
-    if (randomByte < limit) {
+    if (randomByte < rejectionLimit) {
       code += CODE_ALPHABET[randomByte % CODE_ALPHABET.length];
     }
   }
@@ -154,12 +158,13 @@ export async function getRelayIceServers() {
     // The STUN servers stay in the list, so a direct path can still win.
     const combinedServers = [...STUN_SERVERS, ...iceServers];
     let usableSeconds = Number(ttl) - RELAY_EXPIRY_MARGIN_SECONDS;
-    if (!(usableSeconds > 0)) {
+    // A missing or unreadable lifetime counts as none.
+    if (Number.isNaN(usableSeconds) || usableSeconds < 0) {
       usableSeconds = 0;
     }
     relayCache = {
       iceServers: combinedServers,
-      expiresAt: Date.now() + usableSeconds * 1000,
+      expiresAt: Date.now() + usableSeconds * MILLISECONDS_PER_SECOND,
     };
     return combinedServers;
   } catch {
@@ -350,9 +355,9 @@ function sendSafely(link, message) {
 export class Host extends Connection {
   // isReturningGuest(metadata) may return true for a player who already has a
   // seat in the game, so that they are never turned away as "full".
-  constructor({ maxGuests = 1, isReturningGuest = null } = {}) {
+  constructor({ maximumGuests = 1, isReturningGuest = null } = {}) {
     super();
-    this.maxGuests = maxGuests;
+    this.maximumGuests = maximumGuests;
     this.isReturningGuest = isReturningGuest;
     // Guest id to open link, for seated guests only.
     this.links = new Map();
@@ -423,7 +428,7 @@ export class Host extends Connection {
       isReturning = Boolean(this.isReturningGuest(metadata));
     }
 
-    if (this.maxGuests === 1) {
+    if (this.maximumGuests === 1) {
       // With a single seat, the newcomer replaces whoever is there.
       for (const guestId of Array.from(this.links.keys())) {
         this.replaceGuest(guestId);
@@ -433,7 +438,7 @@ export class Host extends Connection {
       for (const guestId of oldGuestIds) {
         this.replaceGuest(guestId);
       }
-      if (!isReturning && this.links.size >= this.maxGuests) {
+      if (!isReturning && this.links.size >= this.maximumGuests) {
         sendSafely(link, { type: "full" });
         link.close({ flush: true });
         return;

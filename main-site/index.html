@@ -7,6 +7,7 @@
     <script>
         window.dataLayer = window.dataLayer || [];
 
+        // Hands one instruction to Google Analytics.
         function gtag() {
             dataLayer.push(arguments);
         }
@@ -18,10 +19,13 @@
         crossorigin="anonymous"></script>
 
     <!-- Sets the saved theme before anything is drawn, so the page never flashes
-         the wrong colours. The two hours match LIGHT_FROM_HOUR and
-         LIGHT_UNTIL_HOUR in js/theme.js. -->
+         the wrong colours. -->
     <script>
+        // Runs once, and keeps its names to itself.
         (function () {
+            // Time-based mode is light between these hours, as in js/theme.js.
+            const LIGHT_FROM_HOUR = 9;
+            const LIGHT_UNTIL_HOUR = 18;
             let preference = null;
             let colourTheme = null;
             let boardStyle = null;
@@ -41,7 +45,7 @@
             let mode = preference;
             if (preference === "time") {
                 const hour = new Date().getHours();
-                if (hour >= 9 && hour < 18) {
+                if (hour >= LIGHT_FROM_HOUR && hour < LIGHT_UNTIL_HOUR) {
                     mode = "light";
                 } else {
                     mode = "dark";

@@ -1,5 +1,7 @@
 // Checks every .js, .mjs, .html, .css and .sql file for the house style:
 //   - no ternaries, and no && or || used as a statement
+//   - no ?. and no ??
+//   - every arrow function has a block body
 //   - names are whole words
 //   - no em dashes and no emoji
 //   - no CSS gradients outside liquid-glass.css
@@ -25,7 +27,7 @@ const ALLOWED_NAMES = new Set(["id"]);
 const SQL_SHORT_KEYWORDS = new Set("as at by do id if in is no of on or to".split(" "));
 
 // After one of these words, a slash starts a regular expression.
-const WORDS_BEFORE_REGEX = new Set("return typeof instanceof in of new delete void throw case else yield await do".split(" "));
+const WORDS_BEFORE_REGULAR_EXPRESSION = new Set("return typeof instanceof in of new delete void throw case else yield await do".split(" "));
 
 // Words that have brackets after them but do not declare parameters.
 const NOT_FUNCTION_NAMES = new Set("if for while switch with return await typeof new".split(" "));
@@ -35,6 +37,7 @@ const STATEMENT_WORDS = new Set(
   "const let var return if for while do switch throw export import case default break continue try class function".split(" "),
 );
 
+// The operators that give something a new value.
 const ASSIGNMENTS = new Set(["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^="]);
 
 // Longest first, so that "??=" is not read as "??" and then "=".
@@ -44,10 +47,9 @@ const PUNCTUATORS = [
   "<<", ">>", "**",
 ];
 
+// The brackets that open and close a group.
 const OPENERS = new Set(["(", "[", "{"]);
 const CLOSERS = new Set([")", "]", "}"]);
-
-/* ---- turning JavaScript into tokens ---- */
 
 // Where a quoted string that starts at `start` ends.
 function endOfQuoted(source, start) {
@@ -55,21 +57,27 @@ function endOfQuoted(source, start) {
   let index = start + 1;
   while (index < source.length && source[index] !== quote && source[index] !== "\n") {
     if (source[index] === "\\") {
-      index++;
+      index += 1;
     }
-    index++;
+    index += 1;
   }
   return index + 1;
 }
 
+// Whether there is a digit at this position.
+function isDigit(source, position) {
+  // Matches one digit.
+  return position < source.length && /[0-9]/.test(source[position]);
+}
+
 // Where a regular expression that starts at `start` ends, flags included.
-function endOfRegex(source, start) {
+function endOfRegularExpression(source, start) {
   let index = start + 1;
   let isInClass = false;
   while (index < source.length && source[index] !== "\n") {
     const character = source[index];
     if (character === "\\") {
-      index++;
+      index += 1;
     } else if (character === "[") {
       isInClass = true;
     } else if (character === "]") {
@@ -77,21 +85,24 @@ function endOfRegex(source, start) {
     } else if (character === "/" && !isInClass) {
       break;
     }
-    index++;
+    index += 1;
   }
-  index++;
-  while (/[a-z]/.test(source[index] || "")) {
-    index++;
+  index += 1;
+  // The flags are small letters.
+  while (index < source.length && /[a-z]/.test(source[index])) {
+    index += 1;
   }
   return index;
 }
 
-function startsRegex(previous) {
+// Whether a slash that follows this token starts a regular expression. If not,
+// it is a division sign.
+function startsRegularExpression(previous) {
   if (!previous) {
     return true;
   }
   if (previous.type === "word") {
-    return WORDS_BEFORE_REGEX.has(previous.text);
+    return WORDS_BEFORE_REGULAR_EXPRESSION.has(previous.text);
   }
   if (previous.type === "value") {
     return false;
@@ -103,11 +114,13 @@ function startsRegex(previous) {
 // strings become one value each, and the code inside ${} in a template is kept.
 export function tokenize(source, firstLine = 1) {
   const tokens = [];
-  const braceStack = []; // "template" for a ${ that is open, "brace" otherwise
+  // Holds "template" for a ${ that is open, "brace" for any other bracket.
+  const braceStack = [];
   let line = firstLine;
   let isOnNewLine = true;
   let index = 0;
 
+  // Keeps one token.
   function add(type, text) {
     tokens.push({ type, text, line, isOnNewLine });
     isOnNewLine = false;
@@ -115,9 +128,9 @@ export function tokenize(source, firstLine = 1) {
 
   // Moves past text that is not kept, counting its lines.
   function skipTo(end) {
-    for (let position = index; position < end; position++) {
+    for (let position = index; position < end; position += 1) {
       if (source[position] === "\n") {
-        line++;
+        line += 1;
         isOnNewLine = true;
       }
     }
@@ -129,14 +142,14 @@ export function tokenize(source, firstLine = 1) {
     let end = index;
     while (end < source.length && source[end] !== "`") {
       if (source[end] === "\\") {
-        end++;
+        end += 1;
       } else if (source[end] === "$" && source[end + 1] === "{") {
         skipTo(end + 2);
         add("punctuation", "(");
         braceStack.push("template");
         return;
       }
-      end++;
+      end += 1;
     }
     skipTo(end + 1);
     add("value", "`");
@@ -146,6 +159,7 @@ export function tokenize(source, firstLine = 1) {
     const character = source[index];
     const rest = source.slice(index, index + 4);
 
+    // Matches one space, tab or line break.
     if (/\s/.test(character)) {
       skipTo(index + 1);
     } else if (rest.startsWith("//")) {
@@ -164,28 +178,36 @@ export function tokenize(source, firstLine = 1) {
       add("value", character);
       index = endOfQuoted(source, index);
     } else if (character === "`") {
-      index++;
+      index += 1;
       readTemplate();
-    } else if (character === "/" && startsRegex(tokens[tokens.length - 1])) {
+    } else if (character === "/" && startsRegularExpression(tokens[tokens.length - 1])) {
       add("value", "/");
-      index = endOfRegex(source, index);
+      index = endOfRegularExpression(source, index);
     } else if (/[\p{ID_Start}$_]/u.test(character)) {
+      // Both patterns match the characters a name may be made of.
       const word = /^[\p{ID_Continue}$]+/u.exec(source.slice(index))[0];
       add("word", word);
       index += word.length;
-    } else if (/[0-9]/.test(character) || (character === "." && /[0-9]/.test(source[index + 1] || ""))) {
+    } else if (isDigit(source, index) || (character === "." && isDigit(source, index + 1))) {
+      // Matches a number: hexadecimal, binary or octal, or a decimal that may
+      // have a point and an exponent. A final "n" marks a big integer.
       const number = /^(0[xXbBoO][0-9a-fA-F_]+|[0-9_]*\.?[0-9_]*([eE][+-]?[0-9]+)?)n?/.exec(source.slice(index))[0];
       add("value", number);
       index += Math.max(1, number.length);
     } else if (character === "}" && braceStack[braceStack.length - 1] === "template") {
       braceStack.pop();
       add("punctuation", ")");
-      index++;
+      index += 1;
       readTemplate();
     } else {
-      let text = PUNCTUATORS.find((candidate) => source.startsWith(candidate, index)) || character;
+      let text = PUNCTUATORS.find((candidate) => {
+        return source.startsWith(candidate, index);
+      });
+      if (text === undefined) {
+        text = character;
+      }
       // "a?.5:1" is a ternary, not optional chaining.
-      if (text === "?." && /[0-9]/.test(source[index + 2] || "")) {
+      if (text === "?." && isDigit(source, index + 2)) {
         text = "?";
       }
       if (text === "{") {
@@ -200,16 +222,14 @@ export function tokenize(source, firstLine = 1) {
   return tokens;
 }
 
-/* ---- finding the names that code declares ---- */
-
 // The index of the bracket that closes the one at `open`.
 function matchingClose(tokens, open) {
   let depth = 0;
-  for (let index = open; index < tokens.length; index++) {
+  for (let index = open; index < tokens.length; index += 1) {
     if (OPENERS.has(tokens[index].text)) {
-      depth++;
+      depth += 1;
     } else if (CLOSERS.has(tokens[index].text)) {
-      depth--;
+      depth -= 1;
       if (depth === 0) {
         return index;
       }
@@ -244,7 +264,7 @@ function skipExpression(tokens, start) {
     if (index > start && endsByNewLine(tokens, index)) {
       break;
     }
-    index++;
+    index += 1;
   }
   return index;
 }
@@ -254,7 +274,7 @@ function skipExpression(tokens, start) {
 function readPattern(tokens, start, names) {
   let index = start;
   if (tokens[index] && tokens[index].text === "...") {
-    index++;
+    index += 1;
   }
   const token = tokens[index];
   if (!token) {
@@ -268,10 +288,10 @@ function readPattern(tokens, start, names) {
     return index;
   }
   const close = matchingClose(tokens, index);
-  index++;
+  index += 1;
   while (index < close) {
     if (tokens[index].text === ",") {
-      index++;
+      index += 1;
       continue;
     }
     // "key: name" declares only the name.
@@ -286,7 +306,7 @@ function readPattern(tokens, start, names) {
       index = skipExpression(tokens, index + 1);
     }
     if (tokens[index] && index < close && tokens[index].text !== ",") {
-      index++;
+      index += 1;
     }
   }
   return close + 1;
@@ -301,7 +321,7 @@ function readParameters(tokens, open, names) {
     if (tokens[index] && tokens[index].text === "=") {
       index = skipExpression(tokens, index + 1);
     }
-    index++;
+    index += 1;
   }
 }
 
@@ -316,7 +336,7 @@ function readVariables(tokens, start, names) {
     if (!tokens[index] || tokens[index].text !== ",") {
       return;
     }
-    index++;
+    index += 1;
   }
 }
 
@@ -333,7 +353,7 @@ function readImport(tokens, start, names) {
     if (isName && next && next.text !== "as") {
       names.push(token);
     }
-    index++;
+    index += 1;
   }
 }
 
@@ -356,6 +376,7 @@ function isParameterList(tokens, open) {
   return isNamed || before.text === "]";
 }
 
+// Every name the code declares, as the token that declares it.
 export function declaredNames(tokens) {
   const names = [];
   tokens.forEach((token, index) => {
@@ -388,15 +409,19 @@ function nameProblem(name) {
     return `name "${name}" is too short`;
   }
   // The words inside camelCase and UPPER_SNAKE_CASE names.
-  const words = name.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) || [];
-  const shortForm = words.find((word) => SHORT_FORMS.has(word.toLowerCase()));
+  // Matches a run of capitals, or one word that may start with a capital.
+  let words = name.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g);
+  if (words === null) {
+    words = [];
+  }
+  const shortForm = words.find((word) => {
+    return SHORT_FORMS.has(word.toLowerCase());
+  });
   if (shortForm) {
     return `name "${name}" uses the short form "${shortForm.toLowerCase()}"`;
   }
   return "";
 }
-
-/* ---- conditions used as statements ---- */
 
 // The indexes where a statement starts.
 function statementStarts(tokens) {
@@ -441,7 +466,7 @@ function conditionInStatement(tokens, start) {
     if (OPENERS.has(text)) {
       index = matchingClose(tokens, index) + 1;
     } else {
-      index++;
+      index += 1;
     }
     if (tokens[index] && endsByNewLine(tokens, index)) {
       return null;
@@ -450,13 +475,19 @@ function conditionInStatement(tokens, start) {
   return null;
 }
 
-/* ---- the checks for each kind of file ---- */
-
+// Reports the style problems in a piece of JavaScript.
 function checkJavaScript(source, firstLine, report) {
   const tokens = tokenize(source, firstLine);
-  for (const token of tokens) {
+  for (const [tokenIndex, token] of tokens.entries()) {
     if (token.text === "?") {
       report(token.line, "ternary");
+    }
+    if (token.text === "?." || token.text === "??") {
+      report(token.line, `"${token.text}" in place of an if`);
+    }
+    const next = tokens[tokenIndex + 1];
+    if (token.text === "=>" && next && next.text !== "{") {
+      report(token.line, "arrow function without a block body");
     }
     if (token.text === "&&=" || token.text === "||=" || token.text === "??=") {
       report(token.line, `"${token.text}" used as an if`);
@@ -476,15 +507,18 @@ function checkJavaScript(source, firstLine, report) {
   }
 }
 
+// The line number of a character position, counting from 1.
 function lineOfPosition(source, position) {
   return source.slice(0, position).split("\n").length;
 }
 
 // The scripts written inside a page.
 function checkHtml(source, report) {
+  // Matches a script element, keeping its attributes and its code.
   const scripts = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   for (const found of source.matchAll(scripts)) {
     const [whole, attributes, code] = found;
+    // Matches the types that hold data and not code.
     if (/type\s*=\s*["'](application\/(ld\+)?json|importmap)["']/i.test(attributes)) {
       continue;
     }
@@ -495,13 +529,24 @@ function checkHtml(source, report) {
 
 // Blanks out comments and strings, keeping the line breaks.
 function blankSqlCommentsAndStrings(source) {
-  return source.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'/g, (found) => found.replace(/[^\n]/g, " "));
+  // Matches a line comment, a block comment or a quoted string.
+  const commentsAndStrings = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'/g;
+  return source.replace(commentsAndStrings, (found) => {
+    // Matches every character except a line break.
+    return found.replace(/[^\n]/g, " ");
+  });
 }
 
+// Reports the names in SQL that are not whole words.
 function checkSql(source, report) {
   const lines = blankSqlCommentsAndStrings(source).split("\n");
   lines.forEach((text, index) => {
-    for (const word of text.match(/\b[a-z_][a-z0-9_]*\b/gi) || []) {
+    // Matches each whole word that does not start with a digit.
+    let words = text.match(/\b[a-z_][a-z0-9_]*\b/gi);
+    if (words === null) {
+      words = [];
+    }
+    for (const word of words) {
       const lower = word.toLowerCase();
       if (SQL_SHORT_KEYWORDS.has(lower)) {
         continue;
@@ -520,9 +565,11 @@ function checkText(source, fileName, report) {
     if (text.includes("\u2014") || text.includes("&" + "mdash;")) {
       report(index + 1, "em dash");
     }
+    // Matches emoji and other picture symbols.
     if (/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]|\p{Emoji_Presentation}/u.test(text)) {
       report(index + 1, "emoji");
     }
+    // The pattern matches the start of a CSS gradient function.
     if (fileName !== "liquid-glass.css" && /(linear|radial|conic)-gradient\s*\(/.test(text)) {
       report(index + 1, "CSS gradient");
     }
@@ -532,6 +579,7 @@ function checkText(source, fileName, report) {
 // All the problems in one file, as { line, text }.
 export function checkSource(source, fileName) {
   const problems = [];
+  // Notes one problem.
   function report(line, text) {
     problems.push({ line, text });
   }
@@ -544,11 +592,12 @@ export function checkSource(source, fileName) {
   } else if (type === ".sql") {
     checkSql(source, report);
   }
-  return problems.sort((first, second) => first.line - second.line);
+  return problems.sort((first, second) => {
+    return first.line - second.line;
+  });
 }
 
-/* ---- running it ---- */
-
+// Every file to check in a folder and the folders inside it.
 function listFiles(folder) {
   const files = [];
   for (const name of readdirSync(folder)) {
@@ -564,8 +613,11 @@ function listFiles(folder) {
   return files;
 }
 
+// Checks the named files, or the whole repository, and prints what it finds.
 function main(namedFiles) {
-  let files = namedFiles.map((name) => resolve(name));
+  let files = namedFiles.map((name) => {
+    return resolve(name);
+  });
   if (files.length === 0) {
     files = listFiles(REPOSITORY);
   }
@@ -573,7 +625,7 @@ function main(namedFiles) {
   for (const path of files) {
     for (const problem of checkSource(readFileSync(path, "utf8"), basename(path))) {
       console.error(`${relative(REPOSITORY, path)}:${problem.line}: ${problem.text}`);
-      problemCount++;
+      problemCount += 1;
     }
   }
   if (problemCount > 0) {
@@ -584,6 +636,7 @@ function main(namedFiles) {
   console.log(`Style is fine: ${files.length} files checked.`);
 }
 
+// Runs only when started from the command line, not when imported.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main(process.argv.slice(2));
 }

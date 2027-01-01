@@ -28,7 +28,9 @@ const REPLAY_VERSION = 1;
 export const MOST_PLAYERS = 8;
 const LONGEST_NAME = 20;
 // A game left open for longer than this is no longer a game.
+// Twelve hours: hours, then minutes, seconds and milliseconds.
 export const LONGEST_GAME_MILLISECONDS = 12 * 60 * 60 * 1000;
+// The most a link may unpack to: 256 kilobytes of 1024 bytes.
 const LARGEST_LINK_BYTES = 256 * 1024;
 
 // Whether a value is a whole number from `lowest` to `highest`.

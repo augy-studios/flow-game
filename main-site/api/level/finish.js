@@ -62,7 +62,7 @@ async function findStartedGame(gameId, clientKey, seed) {
 }
 
 // Checks a level that has not been recorded yet, then records it.
-async function recordPlay(playId, clientKey, body) {
+async function recordPlay(request, playId, clientKey, body) {
   let sentGameId = null;
   if (body.gameId !== undefined && body.gameId !== null) {
     sentGameId = readGameId(body.gameId);
@@ -72,6 +72,11 @@ async function recordPlay(playId, clientKey, body) {
     throw new HttpError(400, "bad_seed", "That seed could not be read.");
   }
   const started = await findStartedGame(sentGameId, clientKey, seed);
+  // Levels the server did not start are the easiest to fake, so they are taken
+  // more slowly. A browser with more of them waiting sends the rest later.
+  if (started.gameId === null) {
+    await limitRequests(request, "finish-offline", 60, 600);
+  }
   const result = verifyGame({
     seed,
     packedActions: body.actions,
@@ -97,6 +102,7 @@ async function recordPlay(playId, clientKey, body) {
   return saved;
 }
 
+// Records the level if it is new, then ranks it when a name was sent.
 export default endpoint("POST", async ({ request, body }) => {
   const playId = readPlayId(body.playId);
   const clientKey = readClientKey(body.clientKey);
@@ -109,12 +115,7 @@ export default endpoint("POST", async ({ request, body }) => {
 
   let play = await findPlay(playId, clientKey);
   if (play === null) {
-    // Levels dealt offline are the easiest to fake, so they are taken more
-    // slowly. A browser with more of them waiting sends the rest later.
-    if (body.gameId === undefined || body.gameId === null) {
-      await limitRequests(request, "finish-offline", 60, 600);
-    }
-    play = await recordPlay(playId, clientKey, body);
+    play = await recordPlay(request, playId, clientKey, body);
   }
   const reply = {
     score: play.score,

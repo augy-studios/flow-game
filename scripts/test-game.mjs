@@ -227,6 +227,7 @@ test("the time for each number counts the wrong tries", () => {
 test("scores grow with size, pace and level, and shrink with hints", () => {
   const easyPuzzle = createPuzzleFromSeed(parseSeed(EASY_SEED));
   const hardPuzzle = createPuzzleFromSeed(parseSeed("H1-BCDF-GHJK"));
+  // The total score for solving a board this way.
   const score = (puzzle, gap, level, isTimed, hintCount) => {
     const { state, time } = solveBoard(puzzle, gap, hintCount);
     return calculateScore(state, time, level, isTimed).total;

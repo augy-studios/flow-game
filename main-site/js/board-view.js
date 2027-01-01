@@ -18,6 +18,8 @@ const SPACE_UNDER_BOARD_PIXELS = 84;
 const BOARD_PADDING_PIXELS = 6;
 
 // Sizes inside the drawing, in squares.
+// From the edge of a square to its middle.
+const HALF_SQUARE = 0.5;
 const DROP_RADIUS = 0.4;
 const NUMBER_DROP_RADIUS = 0.43;
 const NECK_HALF_WIDTH = 0.19;
@@ -25,6 +27,17 @@ const NUMBER_RING_RADIUS = 0.28;
 const EMPTY_DOT_RADIUS = 0.15;
 // How many line colours theme.css has, from the left of the board to the right.
 const LINE_COLOUR_COUNT = 8;
+// The neck leaves the drop about 50 degrees round from its front. These are
+// the cosine and sine of that angle.
+const NECK_LEAVING_COSINE = 0.645;
+const NECK_LEAVING_SINE = 0.764;
+// Places the bend of the neck's curve where the drop's edge would meet the
+// thin part.
+const NECK_BEND_RATIO = 1.185;
+// A neck ends just past the edge of its square, so the two halves overlap.
+const NECK_END = 0.505;
+// Decimal places kept in the neck's coordinates.
+const COORDINATE_DECIMALS = 3;
 
 // While dragging, a square counts once the finger is this close to its middle,
 // so that brushing a corner does nothing.
@@ -32,6 +45,8 @@ const DRAG_REACH = 0.42;
 // Dragging back over this many squares at the end of the line takes them off.
 // Crossing an older part of the line does nothing.
 const DRAG_BACK_SQUARES = 3;
+// A long move of the pointer is checked this many times for each square.
+const DRAG_CHECKS_PER_SQUARE = 4;
 const BLOCKED_MILLISECONDS = 350;
 
 // The change in row and column for each arrow key.
@@ -112,7 +127,9 @@ export class BoardView {
   // The middle of a square, in squares from the top left corner.
   getMiddle(square) {
     const { boardSize } = this.puzzle;
-    return { left: (square % boardSize) + 0.5, top: Math.floor(square / boardSize) + 0.5 };
+    const columnIndex = square % boardSize;
+    const rowIndex = Math.floor(square / boardSize);
+    return { left: columnIndex + HALF_SQUARE, top: rowIndex + HALF_SQUARE };
   }
 
   // The thin lines between the squares.
@@ -133,10 +150,12 @@ export class BoardView {
       const second = this.getMiddle(secondSquare);
       const left = (first.left + second.left) / 2;
       const top = (first.top + second.top) / 2;
+      // Each bar is one square long: down between squares side by side, and
+      // across between squares one above the other.
       if (first.top === second.top) {
-        path += `M${left} ${top - 0.5}v1`;
+        path += `M${left} ${top - HALF_SQUARE}v1`;
       } else {
-        path += `M${left - 0.5} ${top}h1`;
+        path += `M${left - HALF_SQUARE} ${top}h1`;
       }
     }
     return path;
@@ -224,6 +243,7 @@ export class BoardView {
     const { line } = this.state;
     const middle = this.getMiddle(square);
     const columnIndex = square % boardSize;
+    // Spreads the colours evenly from the first column to the last.
     const colourNumber = Math.round((columnIndex * (LINE_COLOUR_COUNT - 1)) / (boardSize - 1));
     const group = createSvgElement("g", { class: "line-square", "data-line-colour": colourNumber });
     group.classList.toggle("is-mistake", isMistake);
@@ -254,18 +274,17 @@ export class BoardView {
     function describePoint(forward, sideways) {
       const left = middle.left + acrossStep * forward - downStep * sideways;
       const top = middle.top + downStep * forward + acrossStep * sideways;
-      return `${left.toFixed(3)} ${top.toFixed(3)}`;
+      return `${left.toFixed(COORDINATE_DECIMALS)} ${top.toFixed(COORDINATE_DECIMALS)}`;
     }
 
-    // The neck leaves the drop about 50 degrees round from its front, and the
-    // curve bends where the drop's edge would meet the thin part.
-    const leavingForward = DROP_RADIUS * 0.645;
-    const leavingSideways = DROP_RADIUS * 0.764;
-    const bendForward = leavingForward + (leavingSideways - NECK_HALF_WIDTH) * 1.185;
+    // Where the neck leaves the drop, and how far forward its curve bends.
+    const leavingForward = DROP_RADIUS * NECK_LEAVING_COSINE;
+    const leavingSideways = DROP_RADIUS * NECK_LEAVING_SINE;
+    const bendForward = leavingForward + (leavingSideways - NECK_HALF_WIDTH) * NECK_BEND_RATIO;
     return [
       `M${describePoint(leavingForward, leavingSideways)}`,
-      `Q${describePoint(bendForward, NECK_HALF_WIDTH)} ${describePoint(0.505, NECK_HALF_WIDTH)}`,
-      `L${describePoint(0.505, -NECK_HALF_WIDTH)}`,
+      `Q${describePoint(bendForward, NECK_HALF_WIDTH)} ${describePoint(NECK_END, NECK_HALF_WIDTH)}`,
+      `L${describePoint(NECK_END, -NECK_HALF_WIDTH)}`,
       `Q${describePoint(bendForward, -NECK_HALF_WIDTH)} ${describePoint(leavingForward, -leavingSideways)}`,
       "Z",
     ].join("");
@@ -364,8 +383,8 @@ export class BoardView {
     if (columnIndex < 0 || rowIndex < 0 || columnIndex >= boardSize || rowIndex >= boardSize) {
       return null;
     }
-    const distanceAcross = Math.abs(position.left - columnIndex - 0.5);
-    const distanceDown = Math.abs(position.top - rowIndex - 0.5);
+    const distanceAcross = Math.abs(position.left - columnIndex - HALF_SQUARE);
+    const distanceDown = Math.abs(position.top - rowIndex - HALF_SQUARE);
     if (Math.max(distanceAcross, distanceDown) > reach) {
       return null;
     }
@@ -380,11 +399,12 @@ export class BoardView {
     if (isTouch) {
       vibrateForTouch();
     }
+    // A button above 0 is any mouse button but the main one.
     if (!this.canPlay || this.drag !== null || event.button > 0) {
       return;
     }
     const position = this.getPointerPosition(event);
-    const square = this.getSquareAt(position, 0.5);
+    const square = this.getSquareAt(position, HALF_SQUARE);
     if (square === null) {
       return;
     }
@@ -412,7 +432,8 @@ export class BoardView {
     const endPosition = this.getPointerPosition(event);
     const distanceAcross = endPosition.left - startPosition.left;
     const distanceDown = endPosition.top - startPosition.top;
-    const stepCount = Math.max(1, Math.ceil(Math.hypot(distanceAcross, distanceDown) * 4));
+    const distanceMoved = Math.hypot(distanceAcross, distanceDown);
+    const stepCount = Math.max(1, Math.ceil(distanceMoved * DRAG_CHECKS_PER_SQUARE));
     for (let step = 1; step <= stepCount; step += 1) {
       // The last move may have solved the board, which ends the drag.
       if (this.drag === null) {
@@ -557,6 +578,7 @@ export class BoardView {
       return;
     }
     const square = rowIndex * boardSize + columnIndex;
+    // Whether it is the square just before the end of the line.
     const isStepBack = line[line.length - 2] === square;
     if (isStepBack || this.state.canExtendTo(square)) {
       let kind = "start";

@@ -11,8 +11,8 @@
 // The joined shape is drawn by the container's ::before, clipped to the
 // outline worked out here. See "drops" in liquid-glass.css.
 //
-// A "drop" is a rounded rectangle: x and y of its middle, width, height and
-// corner radius.
+// A "drop" is a rounded rectangle: centreX and centreY of its middle, width,
+// height and corner radius.
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const root = document.documentElement;
@@ -25,18 +25,31 @@ function isGlassReady() {
 const BULGE_ROOM = 28; // pixels the drops may bulge past their container
 const JOIN_REACH = 30; // drops closer than half of this join
 const MAXIMUM_PULL = 11; // the furthest a pressed button follows the finger
+const PULL_SOFTNESS = 42; // pixels of finger travel for most of that pull
+const LARGE_SHAPE_AREA = 60000; // square pixels; over this the grid is coarser
+const RIM_WIDTH = 1.3; // pixels
+const LONGEST_PRESS_SECONDS = 12; // in case the release is never reported
+// Bars and buttons bigger than these do not join when pressed.
+const TALLEST_JOINING_BUTTON = 70;
+const WIDEST_JOINING_BUTTON = 260;
+const LARGEST_PRESS_AREA = 260000; // square pixels
+const TALLEST_PICKER = 420;
+const MOST_PICKER_BUTTONS = 24;
+const MOST_CHECKED_DESCENDANTS = 300;
 
 const BUTTON_SELECTOR = "button, a[href], [role=button], [role=radio]";
 const PICKER_SELECTOR = ".mode-toggle, .segmented, [role=radiogroup]";
 const CHOSEN_SELECTOR = ".active, .selected, [aria-pressed=true], [aria-checked=true], [aria-selected=true]";
 
-/* ---- the outline round a set of drops ---- */
+// The outline round a set of drops.
 
 // How far a point is from the edge of a drop. Negative means inside it.
 function distanceToDrop(drop, pointX, pointY) {
+  // The standard distance to a rounded rectangle: how far past the straight
+  // part of each side the point is, then take off the corner's radius.
   const radius = Math.min(drop.radius, drop.width / 2, drop.height / 2);
-  const cornerX = Math.abs(pointX - drop.x) - drop.width / 2 + radius;
-  const cornerY = Math.abs(pointY - drop.y) - drop.height / 2 + radius;
+  const cornerX = Math.abs(pointX - drop.centreX) - drop.width / 2 + radius;
+  const cornerY = Math.abs(pointY - drop.centreY) - drop.height / 2 + radius;
   return Math.hypot(Math.max(cornerX, 0), Math.max(cornerY, 0)) + Math.min(Math.max(cornerX, cornerY), 0) - radius;
 }
 
@@ -52,10 +65,11 @@ const CELL_SIDES = [
 // The distance from a point to all the drops blended together. Drops nearer
 // to each other than "reach" pull the value down, which makes the curved neck.
 function blendedDistance(drops, reach, pointX, pointY) {
-  let nearest = 1e3;
+  let nearest = 1e3; // further than any drop that counts
   for (const drop of drops) {
     const next = distanceToDrop(drop, pointX, pointY);
     let blend = 0;
+    // Under half a pixel of reach, nothing joins.
     if (reach > 0.5) {
       blend = Math.max(reach - Math.abs(nearest - next), 0) / reach;
     }
@@ -86,7 +100,7 @@ function distanceGrid(drops, reach, width, height, spacing) {
 function crossing(level, startValue, endValue) {
   let difference = endValue - startValue;
   if (!difference) {
-    difference = 1e-6;
+    difference = 1e-6; // tiny, so that nothing is divided by zero
   }
   return (level - startValue) / difference;
 }
@@ -95,15 +109,15 @@ function crossing(level, startValue, endValue) {
 function crossingPoint(side, column, row, corners, level) {
   const { topLeft, topRight, bottomRight, bottomLeft } = corners;
   if (side === 0) {
-    return { x: column + crossing(level, topLeft, topRight), y: row };
+    return { gridX: column + crossing(level, topLeft, topRight), gridY: row };
   }
   if (side === 1) {
-    return { x: column + 1, y: row + crossing(level, topRight, bottomRight) };
+    return { gridX: column + 1, gridY: row + crossing(level, topRight, bottomRight) };
   }
   if (side === 2) {
-    return { x: column + crossing(level, bottomLeft, bottomRight), y: row + 1 };
+    return { gridX: column + crossing(level, bottomLeft, bottomRight), gridY: row + 1 };
   }
-  return { x: column, y: row + crossing(level, topLeft, bottomLeft) };
+  return { gridX: column, gridY: row + crossing(level, topLeft, bottomLeft) };
 }
 
 // Joins the crossing points end to end into closed SVG path loops.
@@ -168,7 +182,7 @@ function outline({ values, columnCount, rowCount, spacing }, level) {
             continue;
           }
           const point = crossingPoint(side, column, row, corners, level);
-          pointText.set(sideIds[side], `${(point.x * spacing).toFixed(1)} ${(point.y * spacing).toFixed(1)}`);
+          pointText.set(sideIds[side], `${(point.gridX * spacing).toFixed(1)} ${(point.gridY * spacing).toFixed(1)}`);
         }
         nextPoint.set(sideIds[sides[pair]], sideIds[sides[pair + 1]]);
       }
@@ -177,7 +191,7 @@ function outline({ values, columnCount, rowCount, spacing }, level) {
   return joinLoops(nextPoint, pointText);
 }
 
-/* ---- springs ---- */
+// Springs.
 
 // A value that moves towards "target" as if pulled by a spring. "stiffness" is the
 // strength of the pull and "damping" is how quickly the bouncing dies down.
@@ -195,7 +209,8 @@ function aim(spring, target, overshoot = 7) {
   spring.damping = Math.min(0.9, -logarithm / Math.sqrt(Math.PI ** 2 + logarithm * logarithm));
 }
 
-// Moves a spring forward in time, in slices of at most 8 milliseconds.
+// Moves a spring forward in time, in at least four slices of at most 8
+// milliseconds each, which keeps it steady.
 function stepSpring(spring, seconds) {
   const sliceCount = Math.max(4, Math.ceil(seconds / 0.008));
   for (let slice = 0; slice < sliceCount; slice++) {
@@ -208,12 +223,13 @@ function stepSpring(spring, seconds) {
   }
 }
 
-// True when a spring is close to its target and hardly moving.
+// True when a spring is close to its target and hardly moving: under twelve
+// times "closeness" a second.
 function isResting(spring, closeness) {
   return Math.abs(spring.target - spring.value) < closeness && Math.abs(spring.speed) < closeness * 12;
 }
 
-/* ---- one container's drops, while they move ---- */
+// One container's drops, while they move.
 
 // A "scene" is one running animation: frame(seconds) returns false when it is
 // done, and end() puts everything back.
@@ -223,6 +239,7 @@ let lastTickTime = 0;
 
 // Draws the next frame of every scene.
 function tick(now) {
+  // A frame counts as 0.004 to 0.1 seconds, so that a stall cannot fling springs.
   const seconds = Math.min(0.1, Math.max(0.004, (now - lastTickTime) / 1000));
   lastTickTime = now;
   for (const [container, scene] of playingScenes) {
@@ -289,11 +306,11 @@ function wearShape(container, kind, members, fill, plainMember) {
 // Draws the outline of the drops as the container's clip path.
 function drawShape(container, kind, drops, reach, width, height) {
   const shifted = drops.map((drop) => {
-    return { ...drop, x: drop.x + BULGE_ROOM, y: drop.y + BULGE_ROOM };
+    return { ...drop, centreX: drop.centreX + BULGE_ROOM, centreY: drop.centreY + BULGE_ROOM };
   });
   // A coarser grid for a big area, to keep it quick.
   let spacing = 3;
-  if (width * height > 60000) {
+  if (width * height > LARGE_SHAPE_AREA) {
     spacing = 4;
   }
   const grid = distanceGrid(shifted, reach, width + BULGE_ROOM * 2, height + BULGE_ROOM * 2, spacing);
@@ -307,7 +324,7 @@ function drawShape(container, kind, drops, reach, width, height) {
     // The rim is the ring between the outline and a line just inside it.
     let rimPath = "inset(50%)";
     if (whole) {
-      rimPath = `path(evenodd, "${whole}${outline(grid, -1.3)}")`;
+      rimPath = `path(evenodd, "${whole}${outline(grid, -RIM_WIDTH)}")`;
     }
     container.style.setProperty("--drop-rim", rimPath);
   }
@@ -340,6 +357,7 @@ function dress(container, kind, members, fill, plainMember) {
         member.style.transition = "box-shadow 0.25s";
       });
       const fadeTransition = members[0].style.transition; // as this browser writes it
+      // Removes the fade just after its 0.25 seconds are over.
       setTimeout(() => {
         members.forEach((member) => {
           if (member.style.transition === fadeTransition) {
@@ -369,8 +387,8 @@ function restingDrop(element, container) {
     radius = 0;
   }
   return {
-    x: box.left - outer.left - container.clientLeft + box.width / 2,
-    y: box.top - outer.top - container.clientTop + box.height / 2,
+    centreX: box.left - outer.left - container.clientLeft + box.width / 2,
+    centreY: box.top - outer.top - container.clientTop + box.height / 2,
     width: box.width,
     height: box.height,
     radius: radius,
@@ -435,7 +453,7 @@ function isTaken(container, kind) {
   }
   const descendants = container.querySelectorAll("*");
   // Very large containers are left alone without checking each element.
-  if (descendants.length > 300) {
+  if (descendants.length > MOST_CHECKED_DESCENDANTS) {
     return true;
   }
   return [...descendants].some((element) => {
@@ -443,7 +461,7 @@ function isTaken(container, kind) {
   });
 }
 
-/* ---- trays ---- */
+// Trays.
 
 // The wrappers between the buttons and the tray. They hold still.
 function buttonGroups(tray, buttons) {
@@ -473,8 +491,8 @@ function trayHidingPlaces(tray, home) {
     insideX = 6;
   }
   return {
-    tucked: { x: edge + tuckedX, y: home.y },
-    inside: { x: edge + insideX, y: home.y },
+    tucked: { centreX: edge + tuckedX, centreY: home.centreY },
+    inside: { centreX: edge + insideX, centreY: home.centreY },
   };
 }
 
@@ -485,7 +503,7 @@ function trayJourney(rest, isTab, open, hidingPlaces) {
   if (isTab) {
     shut = hidingPlaces.tucked;
   }
-  const openPlace = { x: rest.x, y: rest.y, scale: 1 };
+  const openPlace = { centreX: rest.centreX, centreY: rest.centreY, scale: 1 };
   if (open) {
     let startScale = 0.45;
     if (isTab) {
@@ -500,7 +518,8 @@ function trayJourney(rest, isTab, open, hidingPlaces) {
   return { from: openPlace, to: { ...shut, scale: endScale } };
 }
 
-// Seconds before a button sets off, so they leave one after another.
+// Seconds before a button sets off, so they leave one after another. Opening
+// is slower than closing, and when closing the tab sets off a little late.
 function trayDelay(index, open) {
   if (index === 0) {
     if (open) {
@@ -536,8 +555,8 @@ function trayDrops(tray, members, previousPlaces, open) {
     return {
       rest,
       element: members[index],
-      x: createSpring(from.x, stiffness),
-      y: createSpring(from.y, 300),
+      centreX: createSpring(from.centreX, stiffness),
+      centreY: createSpring(from.centreY, 300),
       scale: createSpring(from.scale, 300),
       to: journey.to,
       wait: trayDelay(index, open),
@@ -546,14 +565,15 @@ function trayDrops(tray, members, previousPlaces, open) {
   });
 }
 
-// The drop to draw for one moving tray button, stretched along its way.
+// The drop to draw for one moving tray button, stretched along its way: up to
+// 35 percent longer the faster it goes, and thinner the other way.
 function stretchedDrop(mover) {
-  const across = Math.min(0.35, Math.abs(mover.x.speed) / 2600);
-  const down = Math.min(0.35, Math.abs(mover.y.speed) / 2600);
+  const across = Math.min(0.35, Math.abs(mover.centreX.speed) / 2600);
+  const down = Math.min(0.35, Math.abs(mover.centreY.speed) / 2600);
   const scale = mover.scale.value;
   return {
-    x: mover.x.value,
-    y: mover.y.value,
+    centreX: mover.centreX.value,
+    centreY: mover.centreY.value,
     radius: mover.rest.radius * scale,
     width: mover.rest.width * scale * (1 + across - down * 0.6),
     height: mover.rest.height * scale * (1 + down - across * 0.6),
@@ -567,14 +587,14 @@ function advanceMover(mover, seconds, age) {
   }
   if (!mover.sent) {
     mover.sent = true;
-    aim(mover.x, mover.to.x, 5);
-    aim(mover.y, mover.to.y, 7);
+    aim(mover.centreX, mover.to.centreX, 5);
+    aim(mover.centreY, mover.to.centreY, 7);
     aim(mover.scale, mover.to.scale, 0.08);
   }
-  stepSpring(mover.x, seconds);
-  stepSpring(mover.y, seconds);
+  stepSpring(mover.centreX, seconds);
+  stepSpring(mover.centreY, seconds);
   stepSpring(mover.scale, seconds);
-  return !isResting(mover.x, 0.4) || !isResting(mover.y, 0.4) || !isResting(mover.scale, 0.01);
+  return !isResting(mover.centreX, 0.4) || !isResting(mover.centreY, 0.4) || !isResting(mover.scale, 0.01);
 }
 
 // Stops whatever the tray is doing. Returns where its buttons were if they
@@ -601,8 +621,8 @@ function holdStill(elements) {
 // Puts the buttons and the joined shape where the springs are now.
 function placeMovers(movers, look, reach, box) {
   for (const mover of movers) {
-    const shiftX = (mover.x.value - mover.rest.x).toFixed(2);
-    const shiftY = (mover.y.value - mover.rest.y).toFixed(2);
+    const shiftX = (mover.centreX.value - mover.rest.centreX).toFixed(2);
+    const shiftY = (mover.centreY.value - mover.rest.centreY).toFixed(2);
     mover.element.style.translate = `${shiftX}px ${shiftY}px`;
     mover.element.style.scale = mover.scale.value.toFixed(3);
     // All but the tab fade in as they grow.
@@ -651,9 +671,10 @@ function playTray(tray, open, movers, look, groups, members, box) {
     // Where every button is now, for a tray that is turned round halfway.
     places() {
       return movers.map((mover) => {
-        return { x: mover.x.value, y: mover.y.value, scale: mover.scale.value };
+        return { centreX: mover.centreX.value, centreY: mover.centreY.value, scale: mover.scale.value };
       });
     },
+    // Moves the tray on by one frame. False once it is done.
     frame(seconds) {
       age += seconds;
       let moving = false;
@@ -664,8 +685,10 @@ function playTray(tray, open, movers, look, groups, members, box) {
       }
       reach = trayReach(age, open);
       placeMovers(movers, look, reach, box);
+      // Stops once everything rests, or after 1.6 seconds whatever happens.
       return (moving || reach > 0.5) && age < 1.6;
     },
+    // Puts everything back as it was.
     end() {
       playingScenes.delete(tray);
       look.off();
@@ -715,7 +738,7 @@ function watchTrays() {
   });
 }
 
-/* ---- presses ---- */
+// Presses.
 
 // Small buttons side by side: in a tray, a bar, or floating as glass.
 // Returns the pressed button's group, or null if it has none.
@@ -740,7 +763,8 @@ function groupOf(element) {
   }
   // Only small buttons of the same sort can join.
   const list = [...container.querySelectorAll(candidateSelector)].filter((button) => {
-    if (!isShown(button) || button.offsetHeight > 70 || button.offsetWidth > 260 || kindOf(button) !== kind) {
+    const isTooBig = button.offsetHeight > TALLEST_JOINING_BUTTON || button.offsetWidth > WIDEST_JOINING_BUTTON;
+    if (!isShown(button) || isTooBig || kindOf(button) !== kind) {
       return false;
     }
     const style = getComputedStyle(button);
@@ -758,7 +782,7 @@ function groupOf(element) {
 
 // Softens a finger's movement so it can never exceed MAXIMUM_PULL.
 function softenPull(distance) {
-  return MAXIMUM_PULL * Math.tanh(distance / 42);
+  return MAXIMUM_PULL * Math.tanh(distance / PULL_SOFTNESS);
 }
 
 // Follows the finger that pressed a button until it lets go. "held" is updated
@@ -811,8 +835,8 @@ function pressedDrops(rests, pressedIndex, springs) {
     }
     return {
       ...rest,
-      x: rest.x + shiftX.value,
-      y: rest.y + shiftY.value,
+      centreX: rest.centreX + shiftX.value,
+      centreY: rest.centreY + shiftY.value,
       width: rest.width * swell.value,
       height: rest.height * swell.value,
       radius: rest.radius * swell.value,
@@ -830,6 +854,7 @@ function playPress(pressed, look, springs, held, stopListening) {
   const { element, container, rests, index, area, styleBefore } = pressed;
   let reach = 0;
   play(container, {
+    // Moves the press on by one frame. False once it has settled.
     frame(seconds) {
       held.sinceSeconds += seconds;
       stepSpring(springs.shiftX, seconds);
@@ -844,11 +869,12 @@ function playPress(pressed, look, springs, held, stopListening) {
       element.style.translate = `${springs.shiftX.value.toFixed(2)}px ${springs.shiftY.value.toFixed(2)}px`;
       element.style.scale = springs.swell.value.toFixed(3);
       look.draw(pressedDrops(rests, index, springs), reach, area.width, area.height);
-      if (!element.isConnected || held.sinceSeconds >= 12) {
+      if (!element.isConnected || held.sinceSeconds >= LONGEST_PRESS_SECONDS) {
         return false;
       }
       return held.isHeld || reach > 0.5 || isPressMoving(springs);
     },
+    // Puts everything back as it was.
     end() {
       playingScenes.delete(container);
       stopListening();
@@ -867,7 +893,7 @@ function press(element, downEvent) {
   }
   const { container, kind, list, paint } = group;
   const area = container.getBoundingClientRect();
-  if (area.width * area.height > 260000) {
+  if (area.width * area.height > LARGEST_PRESS_AREA) {
     return;
   }
   const rests = list.map((button) => {
@@ -891,7 +917,7 @@ function press(element, downEvent) {
   playPress(pressed, look, springs, held, followPointer(downEvent, springs, held));
 }
 
-/* ---- pickers ---- */
+// Pickers.
 
 // The buttons inside a container that are on show.
 function shownButtons(container) {
@@ -905,7 +931,7 @@ function pickerOf(element) {
     container = element.parentElement;
   }
   const buttons = shownButtons(container);
-  if (buttons.length <= 1 || buttons.length >= 25) {
+  if (buttons.length <= 1 || buttons.length > MOST_PICKER_BUTTONS) {
     return null;
   }
   const chosenButtons = buttons.filter((button) => {
@@ -928,7 +954,10 @@ function chosenIn(container) {
 function paintOf(element) {
   const heldTransition = element.style.transition;
   element.style.transition = "none";
-  const { backgroundColor: fill, borderTopColor: borderColor, borderTopWidth: borderWidth } = getComputedStyle(element);
+  const style = getComputedStyle(element);
+  const fill = style.backgroundColor;
+  const borderColor = style.borderTopColor;
+  const borderWidth = style.borderTopWidth;
   element.style.transition = heldTransition;
   // "bare" means neither a fill nor a border can be seen.
   const bare = isSeeThrough(fill) && (isSeeThrough(borderColor) || borderWidth === "0px");
@@ -938,13 +967,13 @@ function paintOf(element) {
 // The springs of the drop that leads the way from the old choice to the new.
 function createLeadDrop(start, goal) {
   const lead = {
-    x: createSpring(start.x, 330),
-    y: createSpring(start.y, 330),
+    centreX: createSpring(start.centreX, 330),
+    centreY: createSpring(start.centreY, 330),
     width: createSpring(start.width, 330),
     height: createSpring(start.height, 330),
   };
-  aim(lead.x, goal.x, 6);
-  aim(lead.y, goal.y, 4);
+  aim(lead.centreX, goal.centreX, 6);
+  aim(lead.centreY, goal.centreY, 4);
   aim(lead.width, goal.width, 6);
   aim(lead.height, goal.height, 4);
   return lead;
@@ -954,8 +983,8 @@ function createLeadDrop(start, goal) {
 function createTailDrop(start) {
   const beadSize = Math.min(start.height, start.width) * 0.42;
   const tail = {
-    x: createSpring(start.x, 240),
-    y: createSpring(start.y, 240),
+    centreX: createSpring(start.centreX, 240),
+    centreY: createSpring(start.centreY, 240),
     width: createSpring(start.width * 0.8, 420),
     height: createSpring(start.height * 0.86, 420),
   };
@@ -966,16 +995,16 @@ function createTailDrop(start) {
 
 // The leading drop as drawn now: the faster it goes, the longer and thinner.
 function rushingDrop(lead, radius) {
-  const rush = Math.min(0.22, Math.hypot(lead.x.speed, lead.y.speed) / 5000);
+  const rush = Math.min(0.22, Math.hypot(lead.centreX.speed, lead.centreY.speed) / 5000);
   let widthStretch = 1 - rush * 0.5;
   let heightStretch = 1 + rush;
-  if (Math.abs(lead.x.speed) >= Math.abs(lead.y.speed)) {
+  if (Math.abs(lead.centreX.speed) >= Math.abs(lead.centreY.speed)) {
     widthStretch = 1 + rush;
     heightStretch = 1 - rush;
   }
   return {
-    x: lead.x.value,
-    y: lead.y.value,
+    centreX: lead.centreX.value,
+    centreY: lead.centreY.value,
     radius: radius,
     width: lead.width.value * widthStretch,
     height: lead.height.value * heightStretch,
@@ -989,14 +1018,16 @@ function playHop(container, look, lead, tail, goal, area) {
   let joined = false;
 
   play(container, {
+    // Moves both drops on by one frame. The tail sets off after 0.13 seconds,
+    // and the whole thing ends within 1.4 seconds.
     frame(seconds) {
       age += seconds;
       if (age > 0.13 && !sent) {
         sent = true;
-        aim(tail.x, goal.x, 1);
-        aim(tail.y, goal.y, 1);
+        aim(tail.centreX, goal.centreX, 1);
+        aim(tail.centreY, goal.centreY, 1);
       }
-      const gap = Math.hypot(tail.x.value - lead.x.value, tail.y.value - lead.y.value);
+      const gap = Math.hypot(tail.centreX.value - lead.centreX.value, tail.centreY.value - lead.centreY.value);
       if (sent && !joined && gap < Math.max(goal.width, goal.height) / 2) {
         joined = true; // it lands, and the drop wobbles
         lead.width.speed += 150;
@@ -1011,7 +1042,7 @@ function playHop(container, look, lead, tail, goal, area) {
       let reach = 0;
       if (!joined) {
         reach = 24;
-        drops.push({ x: tail.x.value, y: tail.y.value, width: tail.width.value, height: tail.height.value, radius: 99 });
+        drops.push({ centreX: tail.centreX.value, centreY: tail.centreY.value, width: tail.width.value, height: tail.height.value, radius: 99 });
       }
       look.draw(drops, reach, area.width, area.height);
       const hasSettled = joined && Object.values(lead).every((spring) => {
@@ -1019,6 +1050,7 @@ function playHop(container, look, lead, tail, goal, area) {
       });
       return age < 1.4 && !hasSettled;
     },
+    // Puts everything back as it was.
     end() {
       playingScenes.delete(container);
       look.off();
@@ -1039,7 +1071,7 @@ function hop(container, oldChoice, newChoice, fillBefore) {
     return;
   }
   const area = container.getBoundingClientRect();
-  if (!area.width || area.height > 420) {
+  if (!area.width || area.height > TALLEST_PICKER) {
     return;
   }
   const start = restingDrop(oldChoice, container);
@@ -1052,7 +1084,7 @@ function hop(container, oldChoice, newChoice, fillBefore) {
   playHop(container, look, createLeadDrop(start, goal), createTailDrop(start), goal, area);
 }
 
-/* ---- starting it ---- */
+// Starting it.
 
 // The button a pointer or click event landed on, or null.
 function buttonOf(event) {

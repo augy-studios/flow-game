@@ -7,6 +7,31 @@
 // patterns, fill the rest with the data, then flip cells with the best "mask"
 // so that a camera can read it easily.
 
+const BITS_PER_BYTE = 8;
+// The dotted lines run along this row and this column.
+const TIMING_LINE = 6;
+// The format bits sit along this row and this column.
+const FORMAT_LINE = 8;
+const FORMAT_BIT_COUNT = 15;
+const VERSION_BIT_COUNT = 18;
+const FIRST_VERSION_WITH_VERSION_BITS = 7;
+// GF(256) has this many values other than 0, so its powers repeat after them.
+const FIELD_CYCLE_LENGTH = 255;
+// Cells of white border that scanners need round the code.
+const QUIET_ZONE_CELLS = 4;
+
+// Penalty points, as the QR code standard sets them.
+// A run of this many cells of one colour costs this much, and each further cell
+// costs 1 more.
+const SHORTEST_PENALISED_RUN = 5;
+const SHORTEST_RUN_PENALTY = 3;
+const SQUARE_BLOCK_PENALTY = 3;
+const CORNER_LOOKALIKE_PENALTY = 40;
+const DARK_BALANCE_PENALTY = 10;
+const DARK_BALANCE_STEP_PERCENT = 5;
+// A run of cells that looks like the middle of a corner square, either way round.
+const CORNER_LOOKALIKES = ["10111010000", "00001011101"];
+
 // One entry per version: error correction bytes per block, and the number of
 // data bytes in each block. Version 1 is the first entry.
 const VERSIONS = [
@@ -59,17 +84,17 @@ const MASK_RULES = [
 // Error correction uses arithmetic on bytes called GF(256). These two tables
 // hold the powers of 2 and their reverse, so that multiplying is a lookup.
 const POWERS = [];
-const LOGARITHMS = new Array(256).fill(0);
+const LOGARITHMS = new Array(FIELD_CYCLE_LENGTH + 1).fill(0);
 
 // Fills the two tables.
 function buildTables() {
   let value = 1;
-  for (let exponent = 0; exponent < 255; exponent += 1) {
+  for (let exponent = 0; exponent < FIELD_CYCLE_LENGTH; exponent += 1) {
     POWERS[exponent] = value;
     LOGARITHMS[value] = exponent;
     value = value * 2;
     // Values must stay within one byte; 0x11d is the number QR codes use to wrap.
-    if (value > 255) {
+    if (value > FIELD_CYCLE_LENGTH) {
       value = value ^ 0x11d;
     }
   }
@@ -81,7 +106,7 @@ function multiply(first, second) {
   if (first === 0 || second === 0) {
     return 0;
   }
-  return POWERS[(LOGARITHMS[first] + LOGARITHMS[second]) % 255];
+  return POWERS[(LOGARITHMS[first] + LOGARITHMS[second]) % FIELD_CYCLE_LENGTH];
 }
 
 // Builds the divisor polynomial for a given number of error correction bytes.
@@ -124,16 +149,17 @@ function dataCapacity(version) {
 // The length of the text is written in 8 bits up to version 9, then 16 bits.
 function lengthBitCount(version) {
   if (version < 10) {
-    return 8;
+    return BITS_PER_BYTE;
   }
-  return 16;
+  return BITS_PER_BYTE * 2;
 }
 
 // Picks the smallest version that holds the text.
 function chooseVersion(byteCount) {
   for (let version = 1; version <= VERSIONS.length; version += 1) {
-    const neededBits = 4 + lengthBitCount(version) + byteCount * 8;
-    if (neededBits <= dataCapacity(version) * 8) {
+    // Four bits for the mode, then the length, then the text itself.
+    const neededBits = 4 + lengthBitCount(version) + byteCount * BITS_PER_BYTE;
+    if (neededBits <= dataCapacity(version) * BITS_PER_BYTE) {
       return version;
     }
   }
@@ -150,26 +176,27 @@ function pushBits(bits, value, length) {
 
 // Writes the header, the text and the padding as a list of data bytes.
 function buildDataBytes(textBytes, version) {
-  const capacityBits = dataCapacity(version) * 8;
+  const capacityBits = dataCapacity(version) * BITS_PER_BYTE;
   const bits = [];
   // 0100 means byte mode.
   pushBits(bits, 0b0100, 4);
   pushBits(bits, textBytes.length, lengthBitCount(version));
   for (const textByte of textBytes) {
-    pushBits(bits, textByte, 8);
+    pushBits(bits, textByte, BITS_PER_BYTE);
   }
   // Up to four zero bits mark the end, then fill up to a whole byte.
   const endOfMarker = Math.min(capacityBits, bits.length + 4);
   while (bits.length < endOfMarker) {
     bits.push(0);
   }
-  while (bits.length % 8 !== 0) {
+  while (bits.length % BITS_PER_BYTE !== 0) {
     bits.push(0);
   }
 
   const dataBytes = [];
-  for (let start = 0; start < bits.length; start += 8) {
-    dataBytes.push(parseInt(bits.slice(start, start + 8).join(""), 2));
+  for (let start = 0; start < bits.length; start += BITS_PER_BYTE) {
+    // Reads eight bits as a number written in base 2.
+    dataBytes.push(parseInt(bits.slice(start, start + BITS_PER_BYTE).join(""), 2));
   }
   // Any space left is filled with these two bytes in turn.
   const padBytes = [0xec, 0x11];
@@ -239,39 +266,41 @@ function drawRings(grid, centreRow, centreColumn, radius, lightRings) {
 function drawFormatBits(grid, maskNumber) {
   const size = grid.size;
   const formatBits = FORMAT_BITS[maskNumber];
-  for (let position = 0; position < 15; position += 1) {
+  for (let position = 0; position < FORMAT_BIT_COUNT; position += 1) {
     const isDark = ((formatBits >> position) & 1) === 1;
 
     // First copy, around the top left square (row and column 6 are skipped).
-    if (position < 6) {
-      setFixed(grid, position, 8, isDark);
-    } else if (position < 8) {
-      setFixed(grid, position + 1, 8, isDark);
-    } else if (position === 8) {
-      setFixed(grid, 8, 7, isDark);
+    // The bits go down column 8, then left along row 8.
+    if (position < TIMING_LINE) {
+      setFixed(grid, position, FORMAT_LINE, isDark);
+    } else if (position < FORMAT_LINE) {
+      setFixed(grid, position + 1, FORMAT_LINE, isDark);
+    } else if (position === FORMAT_LINE) {
+      setFixed(grid, FORMAT_LINE, TIMING_LINE + 1, isDark);
     } else {
-      setFixed(grid, 8, 14 - position, isDark);
+      setFixed(grid, FORMAT_LINE, FORMAT_BIT_COUNT - 1 - position, isDark);
     }
 
     // Second copy, split between the other two squares.
-    if (position < 8) {
-      setFixed(grid, 8, size - 1 - position, isDark);
+    if (position < FORMAT_LINE) {
+      setFixed(grid, FORMAT_LINE, size - 1 - position, isDark);
     } else {
-      setFixed(grid, size - 15 + position, 8, isDark);
+      setFixed(grid, size - FORMAT_BIT_COUNT + position, FORMAT_LINE, isDark);
     }
   }
   // This one cell is always dark.
-  setFixed(grid, size - 8, 8, true);
+  setFixed(grid, size - FORMAT_LINE, FORMAT_LINE, true);
 }
 
 // Writes the version number in two small blocks (version 7 and above only).
 function drawVersionBits(grid, version) {
-  if (version < 7) {
+  if (version < FIRST_VERSION_WITH_VERSION_BITS) {
     return;
   }
-  for (let position = 0; position < 18; position += 1) {
+  for (let position = 0; position < VERSION_BIT_COUNT; position += 1) {
     const isDark = ((VERSION_BITS[version] >> position) & 1) === 1;
     const along = Math.floor(position / 3);
+    // Three columns that end one clear cell before the corner square.
     const across = grid.size - 11 + (position % 3);
     setFixed(grid, along, across, isDark);
     setFixed(grid, across, along, isDark);
@@ -280,6 +309,7 @@ function drawVersionBits(grid, version) {
 
 // Creates the grid with every pattern that does not depend on the text.
 function createGrid(version) {
+  // Version 1 is 21 cells wide, and each version after it is 4 wider.
   const size = version * 4 + 17;
   const grid = { size: size, modules: [], isFixed: [] };
   for (let rowIndex = 0; rowIndex < size; rowIndex += 1) {
@@ -289,11 +319,12 @@ function createGrid(version) {
 
   // Timing patterns: the dotted lines along row 6 and column 6.
   for (let position = 0; position < size; position += 1) {
-    setFixed(grid, 6, position, position % 2 === 0);
-    setFixed(grid, position, 6, position % 2 === 0);
+    setFixed(grid, TIMING_LINE, position, position % 2 === 0);
+    setFixed(grid, position, TIMING_LINE, position % 2 === 0);
   }
 
-  // The three big corner squares, each with a white border.
+  // The three big corner squares, each with a white border: centre 3 cells in,
+  // reaching 4 cells out, with light rings 2 and 4 cells from the centre.
   drawRings(grid, 3, 3, 4, [2, 4]);
   drawRings(grid, 3, size - 4, 4, [2, 4]);
   drawRings(grid, size - 4, 3, 4, [2, 4]);
@@ -307,6 +338,7 @@ function createGrid(version) {
       const isTopLeft = centreRow === firstCentre && centreColumn === firstCentre;
       const isTopRight = centreRow === firstCentre && centreColumn === lastCentre;
       const isBottomLeft = centreRow === lastCentre && centreColumn === firstCentre;
+      // A small square reaches 2 cells out and has one light ring.
       if (!isTopLeft && !isTopRight && !isBottomLeft) {
         drawRings(grid, centreRow, centreColumn, 2, [1]);
       }
@@ -324,15 +356,15 @@ function createGrid(version) {
 function placeCodewords(grid, codewords) {
   const bits = [];
   for (const codeword of codewords) {
-    pushBits(bits, codeword, 8);
+    pushBits(bits, codeword, BITS_PER_BYTE);
   }
 
   let bitIndex = 0;
   let goingUp = true;
   for (let rightColumn = grid.size - 1; rightColumn > 0; rightColumn -= 2) {
-    // Column 6 is the timing pattern, so step over it.
-    if (rightColumn === 6) {
-      rightColumn = 5;
+    // This column is the timing pattern, so step over it.
+    if (rightColumn === TIMING_LINE) {
+      rightColumn = TIMING_LINE - 1;
     }
     for (let step = 0; step < grid.size; step += 1) {
       let rowIndex = step;
@@ -369,14 +401,14 @@ function linePenalty(line) {
   const runs = line.match(/0{5,}|1{5,}/g);
   if (runs) {
     for (const run of runs) {
-      penalty += run.length - 2;
+      penalty += SHORTEST_RUN_PENALTY + run.length - SHORTEST_PENALISED_RUN;
     }
   }
   // Shapes that look like a corner square would confuse a camera.
-  for (let start = 0; start + 11 <= line.length; start += 1) {
-    const elevenCells = line.slice(start, start + 11);
-    if (elevenCells === "10111010000" || elevenCells === "00001011101") {
-      penalty += 40;
+  const lookalikeLength = CORNER_LOOKALIKES[0].length;
+  for (let start = 0; start + lookalikeLength <= line.length; start += 1) {
+    if (CORNER_LOOKALIKES.includes(line.slice(start, start + lookalikeLength))) {
+      penalty += CORNER_LOOKALIKE_PENALTY;
     }
   }
   return penalty;
@@ -410,14 +442,15 @@ function penaltyScore(modules) {
         modules[rowIndex + 1][columnIndex] === colour &&
         modules[rowIndex + 1][columnIndex + 1] === colour
       ) {
-        penalty += 3;
+        penalty += SQUARE_BLOCK_PENALTY;
       }
     }
   }
 
   // Too many or too few dark cells overall: 10 points per 5 percent from half.
   const darkPercentage = (darkCount * 100) / (size * size);
-  penalty += Math.floor(Math.abs(darkPercentage - 50) / 5) * 10;
+  const stepsFromHalf = Math.floor(Math.abs(darkPercentage - 50) / DARK_BALANCE_STEP_PERCENT);
+  penalty += stepsFromHalf * DARK_BALANCE_PENALTY;
   return penalty;
 }
 
@@ -457,11 +490,10 @@ function createSvgElement(name, attributes) {
 }
 
 // Draws the QR code as an SVG picture. It is always black on white, with the
-// white border of 4 cells that scanners need.
+// white border that scanners need.
 export function createQrCodeSvg(text) {
   const matrix = createQrCodeMatrix(text);
-  const quietZone = 4;
-  const fullSize = matrix.length + quietZone * 2;
+  const fullSize = matrix.length + QUIET_ZONE_CELLS * 2;
 
   const svg = createSvgElement("svg", {
     viewBox: `0 0 ${fullSize} ${fullSize}`,
@@ -476,7 +508,8 @@ export function createQrCodeSvg(text) {
   matrix.forEach((row, rowIndex) => {
     row.forEach((isDark, columnIndex) => {
       if (isDark) {
-        pathData += `M${columnIndex + quietZone} ${rowIndex + quietZone}h1v1h-1z`;
+        // Move to the cell, then draw round its four sides.
+        pathData += `M${columnIndex + QUIET_ZONE_CELLS} ${rowIndex + QUIET_ZONE_CELLS}h1v1h-1z`;
       }
     });
   });

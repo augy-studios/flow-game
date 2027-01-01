@@ -70,7 +70,9 @@ export function cleanName(value) {
   }
   // Any run of white space becomes one space.
   name = name.replace(/\s+/gu, " ").trim();
-  name = Array.from(name).slice(0, LONGEST_NAME).join("").trim();
+  // Counted in whole characters, so a rare letter stored as two units is not halved.
+  const characters = Array.from(name);
+  name = characters.slice(0, LONGEST_NAME).join("").trim();
 
   if (name === "") {
     throw new HttpError(400, "empty_name", "Enter a name.");

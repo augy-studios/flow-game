@@ -114,11 +114,12 @@ function resetDatabase() {
 
 // A fetch-style answer.
 function answer(status, data) {
-  let text = "";
+  // A 204 answer may not have a body, so no data means null and not "".
+  let text = null;
   if (data !== undefined) {
     text = JSON.stringify(data);
   }
-  return new Response(text || null, { status });
+  return new Response(text, { status });
 }
 
 // The rows whose id matches the "id=eq.x" part of an address.
@@ -219,6 +220,7 @@ globalThis.fetch = async (address, request) => {
 // Calls an endpoint the way the host would and returns what it replied.
 async function call(handler, { method = "POST", body, query = {}, headers = {} } = {}) {
   const reply = { status: null, data: null, headers: {} };
+  // Stands in for the host's response object and records what is sent.
   const response = {
     setHeader(headerName, value) {
       reply.headers[headerName] = value;
@@ -534,7 +536,30 @@ await test("rate limit answers 429 and never stores the address", async () => {
   database.isAllowed = false;
   const reply = await call(startLevel, { body: { clientKey: CLIENT_KEY, difficulty: "easy", level: 1 } });
   assert.equal(reply.status, 429);
+  // Matches the action name and then a SHA-256 hash in hexadecimal.
   assert.match(database.rateCalls[0].bucket_name, /^start:[0-9a-f]{64}$/);
+});
+
+await test("only levels the server did not start count towards the offline limit", async () => {
+  // How many requests were counted towards the offline limit.
+  function countOfflineCalls() {
+    return database.rateCalls.filter((rateCall) => {
+      return rateCall.bucket_name.startsWith("finish-offline:");
+    }).length;
+  }
+  resetDatabase();
+  const { body } = await startedLevel();
+  await call(finishLevel, { body });
+  assert.equal(countOfflineCalls(), 0);
+
+  const madeUpGameId = "99999999-9999-4999-8999-999999999999";
+  for (const gameId of [null, madeUpGameId]) {
+    resetDatabase();
+    const reply = await call(finishLevel, { body: { ...body, gameId } });
+    assert.equal(reply.status, 200, JSON.stringify(reply.data));
+    assert.equal(reply.data.isTimed, false);
+    assert.equal(countOfflineCalls(), 1);
+  }
 });
 
 await test("finish records once and repeats the saved result", async () => {
@@ -635,11 +660,13 @@ await test("all three leaderboards and bad choices", async () => {
   resetDatabase();
   const best = await call(listLeaderboard, { method: "GET" });
   assert.deepEqual(best.data.entries, [{ rank: 1, name: "Ada", score: 900, difficulty: "hard", level: 3 }]);
+  // Matches the 30 second shared cache time.
   assert.match(best.headers["Cache-Control"], /s-maxage=30/);
   const total = await call(listLeaderboard, { method: "GET", query: { board: "total" } });
   assert.deepEqual(total.data.entries, [{ rank: 1, name: "Ada", total: 1500, levels: 2 }]);
   const level = await call(listLeaderboard, { method: "GET", query: { board: "level" } });
   assert.deepEqual(level.data.entries[1], { rank: 2, name: "Ben", level: 4 });
+  // These two match the difficulty filter in the database request.
   assert.match(database.queries[database.queries.length - 1], /difficulty=eq.easy/);
   await call(listLeaderboard, { method: "GET", query: { board: "level", difficulty: "hard" } });
   assert.match(database.queries[database.queries.length - 1], /difficulty=eq.hard/);
@@ -655,6 +682,7 @@ await test("a replay is cleaned, stored once and read back", async () => {
   ]);
   const first = await call(createReplayLink, { body: { replay } });
   assert.equal(first.status, 200, JSON.stringify(first.data));
+  // Matches eight characters from the link id alphabet.
   assert.match(first.data.id, /^[2-9a-km-zA-HJ-NP-Z]{8}$/);
   const second = await call(createReplayLink, { body: { replay } });
   assert.equal(second.data.id, first.data.id);
@@ -662,6 +690,7 @@ await test("a replay is cleaned, stored once and read back", async () => {
   const read = await call(readReplayLink, { method: "GET", query: { id: first.data.id } });
   assert.equal(read.data.replay.isTimed, false);
   assert.deepEqual(read.data.replay.players, ["Ada", "Player 2", "Player 3"]);
+  // Matches the word that lets a browser keep the reply for good.
   assert.match(read.headers["Cache-Control"], /immutable/);
 });
 
@@ -698,6 +727,7 @@ await test("bad replays and ids are refused", async () => {
 await test("a database failure answers 502", async () => {
   database.isBroken = true;
   const realConsoleError = console.error;
+  // Keeps the expected error log out of the test output.
   console.error = () => {
     return undefined;
   };

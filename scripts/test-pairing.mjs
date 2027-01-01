@@ -40,6 +40,7 @@ function testCodes() {
 // Calls the endpoint with a fake request and records what it answered.
 async function callEndpoint({ method = "POST", origin = `https://${SITE_HOST}`, host = SITE_HOST } = {}) {
   const result = { statusCode: 0, body: undefined, headers: {} };
+  // Stands in for the host's response object and records what is sent.
   const response = {
     setHeader(name, value) {
       result.headers[name] = value;

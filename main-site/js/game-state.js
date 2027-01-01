@@ -18,6 +18,7 @@ export const MOST_ACTIONS = 8000;
 // How many squares a hint shows ahead of the line.
 const HINT_LENGTH = 3;
 
+// The line on a puzzle's board, with everything needed to change it.
 export class GameState {
   // Starts with the line on number 1.
   constructor(puzzle) {
@@ -235,6 +236,7 @@ export class GameState {
       this.line = this.line.slice(0, rightCount);
       this.hintedSquares = [];
     } else {
+      // Starts one square back, on the end of the line, so the way joins it.
       this.hintedSquares = this.puzzle.answerPath.slice(rightCount - 1, rightCount + HINT_LENGTH);
     }
     return true;

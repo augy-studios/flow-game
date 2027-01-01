@@ -33,6 +33,8 @@ const MOST_SEARCH_STEPS = 6000;
 const ANSWERS_TO_COMPARE = 8;
 // How long the path is shuffled for, for each square on the board.
 const SHUFFLES_PER_SQUARE = 12;
+// An empty square needs a way in and a way out.
+const LEAST_OPEN_SIDES = 2;
 
 // The squares next to each square: above, right, below and left.
 function findNeighbours(boardSize) {
@@ -138,7 +140,7 @@ class AnswerSearch {
           openSides += 1;
         }
       }
-      if (openSides < 2) {
+      if (openSides < LEAST_OPEN_SIDES) {
         return false;
       }
     }
@@ -175,6 +177,7 @@ function createRowByRowPath(boardSize) {
   for (let rowIndex = 0; rowIndex < boardSize; rowIndex += 1) {
     for (let step = 0; step < boardSize; step += 1) {
       let columnIndex = step;
+      // Every second row is walked from right to left.
       if (rowIndex % 2 === 1) {
         columnIndex = boardSize - 1 - step;
       }
@@ -197,6 +200,7 @@ function createRandomPath(boardSize, neighbours, random) {
   const path = createRowByRowPath(boardSize);
   const lastIndex = path.length - 1;
   for (let shuffle = 0; shuffle < path.length * SHUFFLES_PER_SQUARE; shuffle += 1) {
+    // Either end of the path is as likely to move as the other.
     const movesStart = random() < 0.5;
     let endSquare = path[lastIndex];
     if (movesStart) {
@@ -293,6 +297,7 @@ function tryPuzzle(boardSize, tooManyWalls, random) {
   const neighbours = findNeighbours(boardSize);
   const answerPath = createRandomPath(boardSize, neighbours, random);
   const { fewest, most } = NUMBER_COUNTS[boardSize];
+  // Any count from the fewest to the most, both included.
   const numberCount = fewest + Math.floor(random() * (most - fewest + 1));
   const numberSquares = chooseNumberSquares(answerPath, numberCount, random);
   const puzzle = { boardSize, numberSquares, walls: [], neighbours, answerPath };

@@ -65,6 +65,7 @@ async function storeReplay(replay) {
   throw new HttpError(503, "busy", "Could not store the replay. Try again.");
 }
 
+// Checks a replay, cleans its names and answers with its link id.
 export default endpoint("POST", async ({ request, body }) => {
   await limitRequests(request, "replay-create", 30, 600);
   const checked = readReplay(body.replay);

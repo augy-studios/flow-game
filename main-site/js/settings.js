@@ -12,6 +12,8 @@ import { getElement, markChosen, showMessage } from "./ui.js";
 const SETTINGS_KEY = "uwuflow.settings";
 // Kept apart from the rest, because index.html reads it before anything is drawn.
 const BOARD_STYLE_KEY = "uwuflow.boardStyle";
+// The HTTP status for a request that was wrong, which a missing name would be.
+const BAD_REQUEST_STATUS = 400;
 
 const settings = {
   name: "",
@@ -55,7 +57,7 @@ export function changeSettings(changes) {
 export async function saveName(typedName) {
   let name = tidyName(typedName);
   if (name === "") {
-    throw new ApiError("empty_name", "Type a name first.", 400);
+    throw new ApiError("empty_name", "Type a name first.", BAD_REQUEST_STATUS);
   }
   try {
     name = await checkName(name);

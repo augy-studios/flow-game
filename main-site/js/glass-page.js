@@ -14,7 +14,7 @@
 
 import { startBlobs } from "./glass-blobs.js";
 
-/* ---- graphics quality: high is liquid, low is the plain CSS glass ---- */
+// Graphics quality: high is liquid, low is the plain CSS glass.
 
 const QUALITY_KEY = "uwuflow.glassQuality";
 const listeners = new Set();
@@ -97,7 +97,7 @@ export function bindQuality() {
   renderQuality();
 }
 
-/* ---- the shapes: few, flat, slowly turning, in the theme's own tint ---- */
+// The shapes: few, flat, slowly turning, in the theme's own tint.
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const TILE_SIZE = 460; // CSS pixels between one shape and the next
@@ -109,11 +109,18 @@ const SHAPES = [
   "M0-43 38 22H-38Z",
 ];
 
+// A shape takes this many seconds to turn once, or up to three steps longer.
+const FASTEST_TURN_SECONDS = 45;
+const TURN_STEP_SECONDS = 8;
+// Neighbours start this many seconds apart in their turn.
+const TURN_OFFSET_SECONDS = 4;
+
 // Builds the one shape that belongs to a tile of the background grid.
 function createShape(row, column) {
   // A number that differs from tile to tile, used to vary place, pace and angle.
   const variation = column * 7 + row * 13;
-  // One to a tile, every other row half a tile along, none in line.
+  // One to a tile, every other row half a tile along, none in line. The sums
+  // of "variation" below nudge each one by a fraction of a tile.
   let rowShift = 0.55;
   if (row % 2 === 1) {
     rowShift = 0.05;
@@ -123,13 +130,14 @@ function createShape(row, column) {
   svg.style.left = `${(column + rowShift + ((variation * 5) % 9) / 40) * TILE_SIZE}px`;
   svg.style.top = `${(row + 0.3 + ((variation * 3) % 8) / 32) * TILE_SIZE}px`;
   // Each at its own pace and angle, every other one backwards.
-  svg.style.animationDuration = `${45 + (variation % 4) * 8}s`;
-  svg.style.animationDelay = `${-(variation % 12) * 4}s`;
+  svg.style.animationDuration = `${FASTEST_TURN_SECONDS + (variation % 4) * TURN_STEP_SECONDS}s`;
+  // A negative delay starts the turn partway through.
+  svg.style.animationDelay = `${-(variation % 12) * TURN_OFFSET_SECONDS}s`;
   if (variation % 2 === 1) {
     svg.style.animationDirection = "reverse";
   }
   const path = document.createElementNS(SVG_NAMESPACE, "path");
-  path.setAttribute("d", SHAPES[(column + row * 3) % 4]);
+  path.setAttribute("d", SHAPES[(column + row * 3) % SHAPES.length]);
   svg.append(path);
   return svg;
 }
@@ -159,12 +167,20 @@ function createShapes() {
   fill();
 }
 
-/* ---- the lens ---- */
+// The lens.
 
 // Other browsers accept an SVG filter behind an element and then draw nothing.
 // The pattern matches "Chrome/" followed by a version number.
 const CAN_BEND = /Chrome\/\d/.test(navigator.userAgent);
 const LARGE_SIZE = 150; // pixels; glass this deep and wide counts as large
+const FLUSH_EXTRA_PIXELS = 200; // how far out a flush bar's far edges are put
+const MOST_MAP_PIXELS = 160000;
+// In a bend map this colour value means no bend, and this much either side of
+// it is the strongest bend.
+const NEUTRAL_LEVEL = 128;
+const STRONGEST_BEND_LEVEL = 127;
+const FULL_OPACITY = 255;
+const MOST_UNUSED_FILTERS = 80;
 
 let filterSheet = null; // the <svg> the filters live in
 const filters = new Map(); // size and shape to { id, node }
@@ -172,19 +188,19 @@ let filterCount = 0;
 
 // The rounded rectangle the bend map is worked out for. A bar flush with the
 // screen's sides only bends along its free edge, so its other edges are
-// pretended to be 200 pixels further out.
+// pretended to be further out.
 function bendShape(width, height, radius, bezel, flush) {
   let extraSides = 0;
   if (flush) {
-    extraSides = 200;
+    extraSides = FLUSH_EXTRA_PIXELS;
   }
   let extraTop = 0;
   if (flush === "top") {
-    extraTop = 200;
+    extraTop = FLUSH_EXTRA_PIXELS;
   }
   let extraBottom = 0;
   if (flush === "bottom") {
-    extraBottom = 200;
+    extraBottom = FLUSH_EXTRA_PIXELS;
   }
   const halfWidth = width / 2 + extraSides;
   const halfHeight = (height + extraTop + extraBottom) / 2;
@@ -202,7 +218,8 @@ function bendAt(pointX, pointY, shape) {
   const outsideY = Math.max(cornerY, 0);
   const outside = Math.hypot(outsideX, outsideY);
   // How far in from the rim this pixel is: 0 at the rim, 1 past the bezel.
-  const depth = Math.min(1, Math.max(0, -(Math.min(Math.max(cornerX, cornerY), 0) + outside - radius) / bezel));
+  const distanceToEdge = Math.min(Math.max(cornerX, cornerY), 0) + outside - radius;
+  const depth = Math.min(1, Math.max(0, -distanceToEdge / bezel));
 
   // The direction pointing straight out to the nearest edge.
   let normalX = 0;
@@ -218,7 +235,10 @@ function bendAt(pointX, pointY, shape) {
 
   // The slope of a squircle shaped surface: steep at the rim, level inside.
   const remaining = 1 - depth;
-  const bend = Math.min(1, (remaining * remaining * remaining) / Math.max(1 - remaining ** 4, 1e-3) ** 0.75 / 2.2);
+  // The floor of 0.001 stops a division by nothing at the rim, and dividing by
+  // 2.2 tames the result.
+  const steepness = (remaining * remaining * remaining) / Math.max(1 - remaining ** 4, 1e-3) ** 0.75;
+  const bend = Math.min(1, steepness / 2.2);
   return { normalX, normalY, bend };
 }
 
@@ -226,8 +246,8 @@ function bendAt(pointX, pointY, shape) {
 // how far to bend the light at each pixel. Red is the bend across and green the
 // bend down, where 128 means none. The middle is flat and the rim bends hard.
 function bendMap(width, height, radius, bezel, flush) {
-  // Big maps are drawn smaller, to at most about 160000 pixels.
-  const scale = Math.min(1, Math.sqrt(160000 / (width * height)));
+  // Big maps are drawn smaller, to keep them quick to make.
+  const scale = Math.min(1, Math.sqrt(MOST_MAP_PIXELS / (width * height)));
   const canvasWidth = Math.max(1, Math.round(width * scale));
   const canvasHeight = Math.max(1, Math.round(height * scale));
   const canvas = document.createElement("canvas");
@@ -244,11 +264,12 @@ function bendMap(width, height, radius, bezel, flush) {
       const pointY = (row + 0.5) / scale + shape.extraTop - shape.halfHeight;
       const { normalX, normalY, bend } = bendAt(pointX, pointY, shape);
 
+      // Each pixel is four bytes: red, green, blue and opacity.
       const byteIndex = (row * canvasWidth + column) * 4;
-      image.data[byteIndex] = 128 - normalX * bend * 127;
-      image.data[byteIndex + 1] = 128 - normalY * bend * 127;
-      image.data[byteIndex + 2] = 128;
-      image.data[byteIndex + 3] = 255;
+      image.data[byteIndex] = NEUTRAL_LEVEL - normalX * bend * STRONGEST_BEND_LEVEL;
+      image.data[byteIndex + 1] = NEUTRAL_LEVEL - normalY * bend * STRONGEST_BEND_LEVEL;
+      image.data[byteIndex + 2] = NEUTRAL_LEVEL;
+      image.data[byteIndex + 3] = FULL_OPACITY;
     }
   }
   context.putImageData(image, 0, 0);
@@ -285,7 +306,8 @@ function filterFor(width, height, radius, flush) {
   }
   // Thickness runs from 0 to 1 as the shorter side grows from 40 to 240 pixels.
   const thickness = Math.min(1, Math.max(0, (Math.min(width, height) - 40) / 200));
-  // The bezel is the width of the curved rim.
+  // The bezel is the width of the curved rim: wider on thicker glass, never
+  // more than half the shorter side and never under 4 pixels.
   const bezel = Math.max(4, Math.min(Math.min(width, height) / 2, 12 + 14 * thickness));
   createFilterSheet();
   const node = document.createElementNS(SVG_NAMESPACE, "filter");
@@ -299,7 +321,8 @@ function filterFor(width, height, radius, flush) {
     primitiveUnits: "userSpaceOnUse",
     "color-interpolation-filters": "sRGB",
   });
-  // First the bend map is loaded, then the page behind is shifted by it.
+  // First the bend map is loaded, then the page behind is shifted by it. The
+  // "scale" is the furthest a pixel moves, from 34 to 74 by thickness.
   const mapImage = setAttributes(document.createElementNS(SVG_NAMESPACE, "feImage"), {
     href: bendMap(width, height, radius, bezel, flush),
     ...area,
@@ -326,7 +349,8 @@ function removeLens(element) {
 }
 
 // Says which edge of the screen a square cornered full width bar sits against.
-// Returns "" for anything else.
+// Returns "" for anything else. A bar within 20 pixels of the window's width
+// counts as full width.
 function flushEdge(element, radius, width, height) {
   const box = element.getBoundingClientRect();
   if (radius !== 0 || width < innerWidth - 20) {
@@ -380,11 +404,11 @@ function fitLens(element, item) {
 function listedElements(list) {
   const found = new Map();
   for (const entry of list) {
-    let spec = entry;
+    let setting = entry;
     if (typeof entry === "string") {
-      spec = { select: entry };
+      setting = { select: entry };
     }
-    const { select, under = false } = spec;
+    const { select, under = false } = setting;
     document.querySelectorAll(select).forEach((element) => {
       found.set(element, under);
     });
@@ -414,7 +438,7 @@ function rescanLenses(list, items, sizes) {
 
 // Once there are many filters, removes the ones no element uses.
 function pruneFilters(items) {
-  if (filters.size <= 80) {
+  if (filters.size <= MOST_UNUSED_FILTERS) {
     return;
   }
   const used = new Set([...items.values()].map((item) => {
@@ -492,6 +516,7 @@ function createLens(list) {
     queue();
   });
 
+  // Turns the glass on or off on every listed element.
   return (wanted) => {
     isOn = wanted;
     items.forEach((item, element) => {
@@ -506,16 +531,26 @@ function createLens(list) {
   };
 }
 
-/* ---- starting it ---- */
+// Starting it.
+
+// Gaps this long are pauses, not slow drawing.
+const PAUSE_MILLISECONDS = 1000;
+// A longer average gap than this is under about 25 frames a second.
+const SLOW_GAP_MILLISECONDS = 40;
+const SLOW_LIMIT_MILLISECONDS = 2000;
+// One frame at 60 a second, assumed for the first frame of a scroll.
+const FIRST_GAP_MILLISECONDS = 16;
+const MEASURE_AFTER_SCROLL_MILLISECONDS = 200;
+// How much of each new gap goes into the average.
+const AVERAGE_WEIGHT = 0.05;
 
 // Adds one gap between frames to the measure of how slow drawing has been.
 function addFrameGap(meter, gap) {
-  // Gaps of a second or more are pauses, not slow drawing.
-  if (gap >= 1000) {
+  if (gap >= PAUSE_MILLISECONDS) {
     return;
   }
-  meter.averageGap += (gap - meter.averageGap) * 0.05;
-  if (meter.averageGap > 40) {
+  meter.averageGap += (gap - meter.averageGap) * AVERAGE_WEIGHT;
+  if (meter.averageGap > SLOW_GAP_MILLISECONDS) {
     meter.slowFor += gap;
   } else {
     meter.slowFor = 0;
@@ -534,13 +569,13 @@ function createSpeedMeter(onSlow) {
 
   // Measures one frame while the page is scrolling.
   function measureFrame(now) {
-    let gap = 16;
+    let gap = FIRST_GAP_MILLISECONDS;
     if (lastFrameTime) {
       gap = now - lastFrameTime;
     }
     lastFrameTime = now;
     addFrameGap(meter, gap);
-    if (meter.slowFor > 2000) {
+    if (meter.slowFor > SLOW_LIMIT_MILLISECONDS) {
       isSlowDevice = true;
       onSlow();
     }
@@ -551,12 +586,12 @@ function createSpeedMeter(onSlow) {
     }
   }
 
-  // Each scroll keeps the measuring going for another 200 milliseconds.
+  // Each scroll keeps the measuring going for a little longer.
   addEventListener("scroll", () => {
     if (isSlowDevice || !document.documentElement.classList.contains("liquid-glass")) {
       return;
     }
-    measureUntil = performance.now() + 200;
+    measureUntil = performance.now() + MEASURE_AFTER_SCROLL_MILLISECONDS;
     if (!timingFrame) {
       lastFrameTime = 0;
       timingFrame = requestAnimationFrame(measureFrame);
@@ -564,9 +599,11 @@ function createSpeedMeter(onSlow) {
   }, { passive: true, capture: true });
 
   return {
+    // Whether the device has been found to be slow.
     isSlow() {
       return isSlowDevice;
     },
+    // Forgets what was measured.
     reset() {
       isSlowDevice = false;
       meter.averageGap = 0;
@@ -575,6 +612,7 @@ function createSpeedMeter(onSlow) {
   };
 }
 
+// Starts the glass and keeps it matching the settings. The options:
 // lens    selectors of what is glass, or { select, under: true } for a bar
 //         that has menus inside it
 // shapes  false for a page with a background of its own

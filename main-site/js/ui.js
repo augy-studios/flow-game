@@ -2,6 +2,9 @@
 // sharing, and writing times and numbers.
 
 const VIEW_IDS = ["homeView", "gameView", "partyView"];
+const MILLISECONDS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
+const SECONDS_PER_HOUR = 3600;
 
 // Goes up each time a screen is opened.
 let visitNumber = 0;
@@ -231,10 +234,10 @@ export async function shareLink(title, url) {
 
 // Writes milliseconds as minutes and seconds, such as "1:05" or "1:02:05".
 export function formatTime(milliseconds) {
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / MILLISECONDS_PER_SECOND));
+  const hours = Math.floor(totalSeconds / SECONDS_PER_HOUR);
+  const minutes = Math.floor((totalSeconds % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE);
+  const seconds = String(totalSeconds % SECONDS_PER_MINUTE).padStart(2, "0");
   if (hours > 0) {
     return `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`;
   }

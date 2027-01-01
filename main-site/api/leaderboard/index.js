@@ -50,6 +50,7 @@ function buildQuery(boardName, difficultyId) {
   return query;
 }
 
+// Reads the top of one board and numbers the places.
 export default endpoint("GET", async ({ request, response }) => {
   let boardName = request.query.board;
   if (boardName === undefined) {

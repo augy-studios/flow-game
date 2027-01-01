@@ -8,6 +8,7 @@ import { endpoint, limitRequests, readClientKey, readPlayId } from "../_lib/http
 import { cleanName } from "../_lib/names.js";
 import { rankPlay } from "../_lib/standing.js";
 
+// Ranks an already recorded level under a name.
 export default endpoint("POST", async ({ request, body }) => {
   const playId = readPlayId(body.playId);
   const clientKey = readClientKey(body.clientKey);

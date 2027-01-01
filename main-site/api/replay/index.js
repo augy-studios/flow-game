@@ -4,6 +4,7 @@
 import { endpoint, HttpError, limitRequests } from "../_lib/http.js";
 import { databaseRequest } from "../_lib/supabase.js";
 
+// Looks up one stored replay by its link id.
 export default endpoint("GET", async ({ request, response }) => {
   const replayId = request.query.id;
   // Exactly 8 letters or digits.

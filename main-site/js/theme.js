@@ -23,14 +23,20 @@ const MODE_PREFERENCES = ["light", "dark", "time"];
 // first script, which runs before this file. Change both together.
 const LIGHT_FROM_HOUR = 9;
 const LIGHT_UNTIL_HOUR = 18;
+// The mode timer runs this long after the hour, so that one which fires a
+// little early cannot loop.
+const TIMER_MARGIN_MILLISECONDS = 1000;
+// The base that the digits of a colour such as "#ccffcc" are written in.
+const HEXADECIMAL = 16;
 
 let modeTimer = null;
 
 // Turns "#ccffcc" into "204, 255, 204" for use inside rgba().
 function hexToRgbText(hex) {
-  const red = parseInt(hex.slice(1, 3), 16);
-  const green = parseInt(hex.slice(3, 5), 16);
-  const blue = parseInt(hex.slice(5, 7), 16);
+  // After the "#" there are two digits each for red, green and blue.
+  const red = parseInt(hex.slice(1, 3), HEXADECIMAL);
+  const green = parseInt(hex.slice(3, 5), HEXADECIMAL);
+  const blue = parseInt(hex.slice(5, 7), HEXADECIMAL);
   return `${red}, ${green}, ${blue}`;
 }
 
@@ -101,8 +107,8 @@ function getMillisecondsUntilModeChange() {
     nextChange.setDate(nextChange.getDate() + 1);
     nextChange.setHours(LIGHT_FROM_HOUR);
   }
-  // A second late, so a timer that fires a little early cannot loop.
-  return Math.max(1000, nextChange.getTime() - now.getTime() + 1000);
+  const untilChange = nextChange.getTime() - now.getTime();
+  return Math.max(TIMER_MARGIN_MILLISECONDS, untilChange + TIMER_MARGIN_MILLISECONDS);
 }
 
 // Sets one timer for the next change, and only in time-based mode.
