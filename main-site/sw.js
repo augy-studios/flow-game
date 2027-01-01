@@ -4,7 +4,7 @@
 // Change the version whenever any file in the list changes, or players keep the
 // old ones.
 
-const VERSION = "v3";
+const VERSION = "v4";
 const CACHE_NAME = `flowgame-offline-${VERSION}`;
 
 const PAGE = "/";
@@ -22,7 +22,11 @@ const FILES = [
   "/css/style.css",
   "/js/api.js",
   "/js/app.js",
+  "/js/board-drawing.js",
   "/js/board-view.js",
+  "/js/flow-line.js",
+  "/js/flow-motion.js",
+  "/js/game-ending.js",
   "/js/game-screen.js",
   "/js/game-state.js",
   "/js/glass-blobs.js",

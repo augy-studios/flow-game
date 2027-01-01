@@ -15,6 +15,9 @@ const SPEEDS = ["0.5", "1", "2", "4"];
 const LONGEST_WAIT_MILLISECONDS = 1500;
 const SHORTEST_WAIT_MILLISECONDS = 90;
 const FIRST_WAIT_MILLISECONDS = 900;
+// How much of the board has to be on the screen before a replay that waits to be
+// seen starts.
+const SEEN_PORTION = 0.6;
 
 // The open replay, as readReplay returns it, and the board being watched.
 let openedReplay = null;
@@ -25,6 +28,8 @@ let state = null;
 let isPlaying = false;
 let stepTimer = null;
 let speed = "1";
+// Watches for the board to be scrolled into view.
+let boardWatcher = null;
 
 // Wires up the controls. Runs once.
 export function startReplayPlayer() {
@@ -57,8 +62,8 @@ export function startReplayPlayer() {
 }
 
 // Opens a replay and starts playing it. `boardIndex` is whose board comes
-// first in a race.
-export function openReplay(replay, kindText, boardIndex = 0) {
+// first in a race. With `waitsToBeSeen` it starts once the player scrolls to it.
+export function openReplay(replay, kindText, { boardIndex = 0, waitsToBeSeen = false } = {}) {
   pauseReplay();
   openedReplay = replay;
   const playerPicker = getElement("replayPlayers");
@@ -66,8 +71,8 @@ export function openReplay(replay, kindText, boardIndex = 0) {
   const choices = replay.boards.map((board, choiceIndex) => {
     return { value: choiceIndex, label: replay.replay.players[board.player] };
   });
-  // Shows one racer's board, from its start.
-  function watchBoard(chosenIndex) {
+  // Puts one racer's board on the screen.
+  function openBoard(chosenIndex) {
     pauseReplay();
     markChosen(playerPicker, "boardIndex", chosenIndex);
     currentBoard = replay.boards[chosenIndex];
@@ -75,13 +80,46 @@ export function openReplay(replay, kindText, boardIndex = 0) {
     const slider = getElement("replayPosition");
     slider.max = currentBoard.actions.length;
     state = null;
+  }
+  // Plays one racer's board from its start.
+  function watchBoard(chosenIndex) {
+    openBoard(chosenIndex);
     goToPosition(0);
     playReplay();
   }
   if (replay.boards.length > 1) {
     fillChoices(playerPicker, "boardIndex", choices, watchBoard);
   }
-  watchBoard(boardIndex);
+  if (waitsToBeSeen) {
+    // The finished board stays lit up until the player comes to watch.
+    openBoard(boardIndex);
+    goToPosition(currentBoard.actions.length);
+    playWhenSeen();
+  } else {
+    watchBoard(boardIndex);
+  }
+}
+
+// Starts the replay when enough of the board is on the screen.
+function playWhenSeen() {
+  const boardHolder = getElement("boardHolder");
+  boardWatcher = new IntersectionObserver((entries) => {
+    const isSeen = entries.some((entry) => {
+      return entry.isIntersecting;
+    });
+    if (isSeen) {
+      playReplay();
+    }
+  }, { threshold: SEEN_PORTION });
+  boardWatcher.observe(boardHolder);
+}
+
+// Stops waiting for the board to be seen.
+function stopWatchingBoard() {
+  if (boardWatcher !== null) {
+    boardWatcher.disconnect();
+    boardWatcher = null;
+  }
 }
 
 // Shows the board as it was after this many actions.
@@ -177,6 +215,7 @@ function scheduleNextStep() {
 
 // Starts playing, from the beginning if it had reached the end.
 function playReplay() {
+  stopWatchingBoard();
   if (position >= currentBoard.actions.length) {
     goToPosition(0);
   }
@@ -186,6 +225,7 @@ function playReplay() {
 
 // Stops playing and stays where it is.
 export function pauseReplay() {
+  stopWatchingBoard();
   clearTimeout(stepTimer);
   setPlaying(false);
 }

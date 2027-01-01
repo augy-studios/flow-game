@@ -7,14 +7,14 @@
 // snapshots.
 
 import { GameState, MOST_ACTIONS, playActions } from "./game-state.js";
+import { showEnding } from "./game-ending.js";
 import { confirmHint, openGame, setCanPlay, showBoard, showClock, showNote, stopClock } from "./game-screen.js";
 import { DIFFICULTIES, HIGHEST_LEVEL, getDifficulty, isLevel } from "./levels.js";
 import { GuestConnector, Host, generateCode, isValidCode } from "./p2p.js";
 import { PartyGame } from "./party-game.js";
 import { createQrCodeSvg } from "./qr-code.js";
 import { LONGEST_GAME_MILLISECONDS, MOST_PLAYERS, readReplay, unpackActions } from "./replay-format.js";
-import { openReplay, pauseReplay } from "./replay-player.js";
-import { showResult } from "./result-panel.js";
+import { pauseReplay } from "./replay-player.js";
 import { createPuzzleFromSeed, parseSeed } from "./seed.js";
 import { changeSettings, getSettings } from "./settings.js";
 import { leaveSoloGame } from "./solo-game.js";
@@ -45,6 +45,8 @@ const QUIET_GUEST_MILLISECONDS = 5000;
 // move made, is fetched again.
 const HISTORY_WAIT_MILLISECONDS = 1500;
 const HISTORY_ASK_MILLISECONDS = 1000;
+// A board solved within this time of the end of the race was the last one.
+const JUST_SOLVED_MILLISECONDS = 1500;
 const MILLISECONDS_PER_SECOND = 1000;
 
 const WAITING_NOTE = "Waiting for the host to start.";
@@ -1036,9 +1038,15 @@ function showMatchResult(snapshot) {
     playAgainLabel = "Next game";
   }
   const detailText = details.join(" ");
-  showResult({ title, scoreText, detailText, replay: replay.replay, playAgainLabel, whenPlayingAgain: returnToLobby });
+  showEnding({
+    result: { title, scoreText, detailText, playAgainLabel, whenPlayingAgain: returnToLobby },
+    openedReplay: replay,
+    kindText: describeMatch(replay.seed),
+    boardIndex: findOwnBoard(replay, board),
+    // Only for the player whose last move ended the race.
+    isJustSolved: hasSolved && Date.now() - lastLocalActionAt < JUST_SOLVED_MILLISECONDS,
+  });
   showFinalStandings(players, you);
-  openReplay(replay, describeMatch(replay.seed), findOwnBoard(replay, board));
 }
 
 // Which board of the replay to play first: this player's own if they had one.
@@ -1088,7 +1096,6 @@ function showFinalStandings(players, ownSeat) {
     return createPlayerRow(player, fact, ownSeat);
   });
   list.replaceChildren(...rows);
-  getElement("liveStandingsList").replaceChildren();
 }
 
 // Playing

@@ -9,13 +9,12 @@
 
 import { startLevel, submitName } from "./api.js";
 import { GameState, playActions } from "./game-state.js";
+import { showEnding } from "./game-ending.js";
 import { RULES_NOTE, confirmHint, openGame, setCanPlay, showBoard, showNote, startClock, stopClock } from "./game-screen.js";
 import { DIFFICULTIES, getDifficulty, getLevelBoardSize } from "./levels.js";
 import { completeLevel, getNextLevel, returnToLevel } from "./progress.js";
 import { countWaitingLevels, nameWaitingLevel, queueLevel } from "./queue.js";
 import { LONGEST_GAME_MILLISECONDS, createReplay, packActions, readReplay, unpackActions } from "./replay-format.js";
-import { openReplay } from "./replay-player.js";
-import { showResult } from "./result-panel.js";
 import { calculateScore } from "./score.js";
 import { createPuzzleFromSeed, createSeed, parseSeed } from "./seed.js";
 import { changeSettings, getSettings, saveName } from "./settings.js";
@@ -317,21 +316,24 @@ function finishGame() {
   const board = { player: 0, duration, actions: state.actions };
   const playerName = getSettings().name;
   const replay = createReplay("solo", seed.text, details.isTimed, [playerName], [board]);
-  showLevelResult(details, seed, state, score, duration, replay);
+  const result = describeResult(details, seed, state, score, duration);
+  showEnding({
+    result,
+    openedReplay: readReplay(replay),
+    kindText: describeLevel(seed),
+    isJustSolved: state.isSolved,
+  });
+  if (details.isPasted) {
+    showMessage("submitMessage", "A pasted seed is not ranked and does not move you on.", "plain");
+  }
   if (state.isSolved && !details.isPasted) {
     completeLevel(seed.difficulty, seed.level);
     sendLevel(details, state, duration);
   }
-  // A game given up before the first move has nothing to watch.
-  if (state.actions.length > 0) {
-    openReplay(readReplay(replay), describeLevel(seed));
-  } else {
-    getElement("playActions").hidden = true;
-  }
 }
 
-// Fills in the result panel for a level that has just ended.
-function showLevelResult(details, seed, state, score, duration, replay) {
+// What the result panel says about a level that has just ended.
+function describeResult(details, seed, state, score, duration) {
   let title = `${describeLevel(seed)} solved`;
   let scoreText = `${formatNumber(score.total)} points`;
   let detailText = describeScore(score, duration, state.hintsUsed);
@@ -349,10 +351,7 @@ function showLevelResult(details, seed, state, score, duration, replay) {
   if (!details.isPasted) {
     changeSettings({ difficulty: seed.difficulty });
   }
-  showResult({ title, scoreText, detailText, replay, playAgainLabel, whenPlayingAgain: playNextLevel });
-  if (details.isPasted) {
-    showMessage("submitMessage", "A pasted seed is not ranked and does not move you on.", "plain");
-  }
+  return { title, scoreText, detailText, playAgainLabel, whenPlayingAgain: playNextLevel };
 }
 
 // Says how the score came about.

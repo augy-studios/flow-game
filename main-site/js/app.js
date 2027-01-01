@@ -2,6 +2,7 @@
 // for. That is a party invite, a shared replay or the start screen.
 
 import { loadReplay } from "./api.js";
+import { startGameEnding } from "./game-ending.js";
 import { startGameScreen } from "./game-screen.js";
 import { drawIcons } from "./icons.js";
 import { openLeaderboard, startLeaderboard } from "./leaderboard.js";
@@ -9,7 +10,7 @@ import { joinPartyFromLink, leaveParty, openParty, startParty } from "./party.js
 import { startQueue } from "./queue.js";
 import { linkTextToReplay, readReplay } from "./replay-format.js";
 import { openReplay, startReplayPlayer } from "./replay-player.js";
-import { showResult, startResultPanel } from "./result-panel.js";
+import { revealResult, showResult, startResultPanel } from "./result-panel.js";
 import { calculateScore } from "./score.js";
 import { playActions } from "./game-state.js";
 import { startSettings, startThemeDialog } from "./settings.js";
@@ -78,6 +79,7 @@ async function openSharedReplay(getReplay) {
     playAgainLabel: "Play",
     whenPlayingAgain: openHome,
   });
+  revealResult({ isAboveReplay: false });
 }
 
 // Opens whatever the address asks for.
@@ -120,6 +122,7 @@ startGameScreen();
 startReplayPlayer();
 startReplaySharing();
 startResultPanel();
+startGameEnding();
 startSettings();
 startThemeDialog();
 startLeaderboard();

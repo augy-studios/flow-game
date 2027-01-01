@@ -5,43 +5,30 @@
 // Everything is drawn as SVG, where one square is one unit wide, so it stays
 // sharp at any size. Colours come from theme.css.
 
+import { HALF_SQUARE, createSvgElement, getSquareMiddle } from "./board-drawing.js";
+import { FlowLine } from "./flow-line.js";
 import { vibrateForNumber, vibrateForSolved, vibrateForTouch } from "./haptics.js";
 import { isModalOpen } from "./ui.js";
 
-const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
-
 const SMALLEST_SQUARE_PIXELS = 34;
 const LARGEST_SQUARE_PIXELS = 92;
+// Room for the top bar when the page is scrolled down to the board.
+const SPACE_FOR_TOP_BAR_PIXELS = 90;
 // Room kept under the board for the buttons.
 const SPACE_UNDER_BOARD_PIXELS = 84;
 // The space between the last square and the edge of the board.
 const BOARD_PADDING_PIXELS = 6;
 
 // Sizes inside the drawing, in squares.
-// From the edge of a square to its middle.
-const HALF_SQUARE = 0.5;
-const DROP_RADIUS = 0.4;
-const NUMBER_DROP_RADIUS = 0.43;
-const NECK_HALF_WIDTH = 0.19;
 const NUMBER_RING_RADIUS = 0.28;
 const EMPTY_DOT_RADIUS = 0.15;
-// How many line colours theme.css has, from the left of the board to the right.
-const LINE_COLOUR_COUNT = 8;
-// The neck leaves the drop about 50 degrees round from its front. These are
-// the cosine and sine of that angle.
-const NECK_LEAVING_COSINE = 0.645;
-const NECK_LEAVING_SINE = 0.764;
-// Places the bend of the neck's curve where the drop's edge would meet the
-// thin part.
-const NECK_BEND_RATIO = 1.185;
-// A neck ends just past the edge of its square, so the two halves overlap.
-const NECK_END = 0.505;
-// Decimal places kept in the neck's coordinates.
-const COORDINATE_DECIMALS = 3;
 
 // While dragging, a square counts once the finger is this close to its middle,
 // so that brushing a corner does nothing.
 const DRAG_REACH = 0.42;
+// The furthest the liquid follows a finger out of the last square before the
+// next one counts.
+const LONGEST_LEAN = 0.6;
 // Dragging back over this many squares at the end of the line takes them off.
 // Crossing an older part of the line does nothing.
 const DRAG_BACK_SQUARES = 3;
@@ -57,15 +44,6 @@ const ARROW_STEPS = {
   ArrowDown: { rows: 1, columns: 0 },
 };
 
-// Makes one SVG element with the given attributes.
-function createSvgElement(name, attributes) {
-  const element = document.createElementNS(SVG_NAMESPACE, name);
-  for (const [attributeName, value] of Object.entries(attributes)) {
-    element.setAttribute(attributeName, value);
-  }
-  return element;
-}
-
 // The board on the page. It knows nothing about scores or who is playing.
 export class BoardView {
   // `onAction` is called with { kind, square } for each square the line should
@@ -75,6 +53,8 @@ export class BoardView {
     this.onAction = onAction;
     this.puzzle = null;
     this.state = null;
+    this.mistakeSquares = [];
+    this.flowLine = null;
     this.canPlay = false;
     this.squarePixels = 0;
     this.drag = null;
@@ -92,14 +72,20 @@ export class BoardView {
     this.listen();
   }
 
-  // Puts a new board on the page.
+  // Puts a board on the page. A board that is there already stays, so that the
+  // line flows on from where it is when a replay opens.
   setPuzzle(puzzle) {
-    const { boardSize, numberSquares } = puzzle;
+    const isSamePuzzle = puzzle === this.puzzle;
     this.puzzle = puzzle;
     this.state = null;
     this.drag = null;
     clearTimeout(this.blockedTimer);
     this.status.textContent = "";
+    if (isSamePuzzle) {
+      this.fitToScreen();
+      return;
+    }
+    const { boardSize, numberSquares } = puzzle;
     this.board.setAttribute(
       "aria-label",
       `Flow board, ${boardSize} by ${boardSize}, with numbers 1 to ${numberSquares.length}. Arrow keys move the line, Backspace undoes.`,
@@ -107,18 +93,30 @@ export class BoardView {
 
     const drawing = createSvgElement("svg", { viewBox: `0 0 ${boardSize} ${boardSize}`, "aria-hidden": "true" });
     this.blockedMark = createSvgElement("rect", { class: "blocked-mark", width: 1, height: 1 });
-    this.lineLayer = createSvgElement("g", { class: "line-layer" });
+    const lineLayer = createSvgElement("g", { class: "line-layer" });
+    if (this.flowLine !== null) {
+      this.flowLine.stop();
+    }
+    this.flowLine = new FlowLine(puzzle, lineLayer);
     this.hintPath = createSvgElement("path", { class: "hint-path" });
-    this.dots = this.createDots();
     this.numbers = this.createNumbers();
+    const rings = this.numbers.map((number) => {
+      return number.ring;
+    });
+    const numberTexts = this.numbers.map((number) => {
+      return number.text;
+    });
+    // In order from the bottom to the top. The liquid flows over the rings and
+    // under the numbers.
     drawing.append(
       this.blockedMark,
       createSvgElement("path", { class: "grid-lines", d: this.describeGrid() }),
-      ...this.dots.values(),
-      this.lineLayer,
+      ...this.createDots(),
+      ...rings,
+      lineLayer,
       this.hintPath,
       createSvgElement("path", { class: "walls", d: this.describeWalls() }),
-      ...this.numbers,
+      ...numberTexts,
     );
     this.board.replaceChildren(drawing);
     this.fitToScreen();
@@ -126,10 +124,7 @@ export class BoardView {
 
   // The middle of a square, in squares from the top left corner.
   getMiddle(square) {
-    const { boardSize } = this.puzzle;
-    const columnIndex = square % boardSize;
-    const rowIndex = Math.floor(square / boardSize);
-    return { left: columnIndex + HALF_SQUARE, top: rowIndex + HALF_SQUARE };
+    return getSquareMiddle(this.puzzle.boardSize, square);
   }
 
   // The thin lines between the squares.
@@ -161,34 +156,31 @@ export class BoardView {
     return path;
   }
 
-  // A small ring for every square without a number, by square.
+  // A small ring for every square without a number.
   createDots() {
-    const dots = new Map();
-    for (const square of this.puzzle.answerPath) {
-      if (!this.puzzle.numberSquares.includes(square)) {
-        const middle = this.getMiddle(square);
-        const dot = createSvgElement("circle", {
-          class: "empty-dot",
-          cx: middle.left,
-          cy: middle.top,
-          r: EMPTY_DOT_RADIUS,
-        });
-        dots.set(square, dot);
-      }
-    }
-    return dots;
+    const { answerPath, numberSquares } = this.puzzle;
+    const emptySquares = answerPath.filter((square) => {
+      return !numberSquares.includes(square);
+    });
+    return emptySquares.map((square) => {
+      const middle = this.getMiddle(square);
+      return createSvgElement("circle", { class: "empty-dot", cx: middle.left, cy: middle.top, r: EMPTY_DOT_RADIUS });
+    });
   }
 
-  // The numbers, each in a ring, in order.
+  // The numbers in order, each with its ring.
   createNumbers() {
     return this.puzzle.numberSquares.map((square, numberIndex) => {
       const middle = this.getMiddle(square);
-      const group = createSvgElement("g", { class: "number" });
-      const ring = createSvgElement("circle", { cx: middle.left, cy: middle.top, r: NUMBER_RING_RADIUS });
-      const text = createSvgElement("text", { x: middle.left, y: middle.top });
+      const ring = createSvgElement("circle", {
+        class: "number-ring",
+        cx: middle.left,
+        cy: middle.top,
+        r: NUMBER_RING_RADIUS,
+      });
+      const text = createSvgElement("text", { class: "number-text", x: middle.left, y: middle.top });
       text.textContent = numberIndex + 1;
-      group.append(ring, text);
-      return group;
+      return { ring, text };
     });
   }
 
@@ -199,7 +191,11 @@ export class BoardView {
       return;
     }
     const { boardSize } = this.puzzle;
-    const topOfBoard = this.holder.getBoundingClientRect().top + window.scrollY;
+    // The board and what belongs to it can be scrolled up to the top bar, so a
+    // result above them takes no room from the board.
+    const topOfArea = this.holder.parentElement.getBoundingClientRect().top;
+    const spaceInArea = this.holder.getBoundingClientRect().top - topOfArea;
+    const topOfBoard = Math.min(topOfArea + window.scrollY, SPACE_FOR_TOP_BAR_PIXELS) + spaceInArea;
     const width = this.holder.clientWidth - 2 * BOARD_PADDING_PIXELS;
     const height = window.innerHeight - topOfBoard - SPACE_UNDER_BOARD_PIXELS;
     const largestThatFits = Math.floor(Math.min(width, height) / boardSize);
@@ -215,79 +211,84 @@ export class BoardView {
   // wrong.
   show(state, mistakeSquares = []) {
     this.state = state;
+    this.mistakeSquares = mistakeSquares;
     this.blockedMark.classList.remove("is-shown");
     this.board.classList.toggle("is-solved", state.isSolved);
-    for (const [square, dot] of this.dots) {
-      dot.classList.toggle("is-covered", state.line.includes(square));
-    }
     const nextNumberIndex = state.countReachedNumbers();
-    this.numbers.forEach((number, numberIndex) => {
-      number.classList.toggle("is-reached", numberIndex < nextNumberIndex);
-      number.classList.toggle("is-next", numberIndex === nextNumberIndex);
+    this.numbers.forEach(({ ring, text }, numberIndex) => {
+      text.classList.toggle("is-reached", numberIndex < nextNumberIndex);
+      ring.classList.toggle("is-next", numberIndex === nextNumberIndex);
+      text.classList.toggle("is-next", numberIndex === nextNumberIndex);
     });
-    this.lineLayer.replaceChildren(
-      ...state.line.map((square, lineIndex) => {
-        return this.createLineSquare(square, lineIndex, mistakeSquares.includes(square));
-      }),
-    );
+    this.updateFlow();
     this.hintPath.setAttribute("d", this.describeHint());
     if (this.canPlay && this.drag === null) {
       this.status.textContent = this.describeLine();
     }
   }
 
-  // One square of the line: a drop, with half of the neck towards the square
-  // before it and half of the neck towards the one after it.
-  createLineSquare(square, lineIndex, isMistake) {
-    const { boardSize, numberSquares } = this.puzzle;
-    const { line } = this.state;
-    const middle = this.getMiddle(square);
-    const columnIndex = square % boardSize;
-    // Spreads the colours evenly from the first column to the last.
-    const colourNumber = Math.round((columnIndex * (LINE_COLOUR_COUNT - 1)) / (boardSize - 1));
-    const group = createSvgElement("g", { class: "line-square", "data-line-colour": colourNumber });
-    group.classList.toggle("is-mistake", isMistake);
-    group.classList.toggle("is-end", lineIndex === line.length - 1);
-    for (const neighbourSquare of [line[lineIndex - 1], line[lineIndex + 1]]) {
-      if (neighbourSquare !== undefined) {
-        group.append(createSvgElement("path", { d: this.describeHalfNeck(square, neighbourSquare) }));
-      }
+  // Tells the liquid where to flow: to the end of the line, and while a finger
+  // drags it, on or back to where the finger is between two squares.
+  updateFlow() {
+    if (this.state === null) {
+      return;
     }
-    let radius = DROP_RADIUS;
-    if (numberSquares.includes(square)) {
-      radius = NUMBER_DROP_RADIUS;
+    const { line, isSolved } = this.state;
+    const path = line.slice();
+    let head = line.length - 1;
+    const lean = this.findLean();
+    if (lean !== null && lean.square === line[line.length - 2]) {
+      head -= lean.distance;
+    } else if (lean !== null) {
+      path.push(lean.square);
+      head += lean.distance;
     }
-    group.append(createSvgElement("circle", { cx: middle.left, cy: middle.top, r: radius }));
-    return group;
+    this.flowLine.flowTo({
+      path,
+      head,
+      isDragged: this.drag !== null,
+      mistakeSquares: this.mistakeSquares,
+      isSolved,
+    });
   }
 
-  // The neck from a square's drop to the edge of the next square, thinnest at
-  // the edge, where the other half meets it.
-  describeHalfNeck(square, neighbourSquare) {
-    const middle = this.getMiddle(square);
-    const neighbourMiddle = this.getMiddle(neighbourSquare);
-    const acrossStep = neighbourMiddle.left - middle.left;
-    const downStep = neighbourMiddle.top - middle.top;
-
-    // A point `forward` squares towards the neighbour and `sideways` squares to
-    // the side of that direction.
-    function describePoint(forward, sideways) {
-      const left = middle.left + acrossStep * forward - downStep * sideways;
-      const top = middle.top + downStep * forward + acrossStep * sideways;
-      return `${left.toFixed(COORDINATE_DECIMALS)} ${top.toFixed(COORDINATE_DECIMALS)}`;
+  // How far the finger is from the middle of the last square, and the square it
+  // is heading for. Null if the line cannot go that way, or nothing is dragged.
+  findLean() {
+    if (this.drag === null || this.state.isSolved) {
+      return null;
     }
+    const { line } = this.state;
+    const middle = this.getMiddle(this.state.getEndSquare());
+    const distanceAcross = this.drag.position.left - middle.left;
+    const distanceDown = this.drag.position.top - middle.top;
+    let step = { rows: 0, columns: Math.sign(distanceAcross) };
+    if (Math.abs(distanceDown) > Math.abs(distanceAcross)) {
+      step = { rows: Math.sign(distanceDown), columns: 0 };
+    }
+    const sidewaysDistance = Math.min(Math.abs(distanceAcross), Math.abs(distanceDown));
+    const square = this.getSquareBeside(step);
+    if (square === null || sidewaysDistance > HALF_SQUARE) {
+      return null;
+    }
+    if (square !== line[line.length - 2] && !this.state.canExtendTo(square)) {
+      return null;
+    }
+    const distance = Math.max(Math.abs(distanceAcross), Math.abs(distanceDown));
+    return { square, distance: Math.min(LONGEST_LEAN, distance) };
+  }
 
-    // Where the neck leaves the drop, and how far forward its curve bends.
-    const leavingForward = DROP_RADIUS * NECK_LEAVING_COSINE;
-    const leavingSideways = DROP_RADIUS * NECK_LEAVING_SINE;
-    const bendForward = leavingForward + (leavingSideways - NECK_HALF_WIDTH) * NECK_BEND_RATIO;
-    return [
-      `M${describePoint(leavingForward, leavingSideways)}`,
-      `Q${describePoint(bendForward, NECK_HALF_WIDTH)} ${describePoint(NECK_END, NECK_HALF_WIDTH)}`,
-      `L${describePoint(NECK_END, -NECK_HALF_WIDTH)}`,
-      `Q${describePoint(bendForward, -NECK_HALF_WIDTH)} ${describePoint(leavingForward, -leavingSideways)}`,
-      "Z",
-    ].join("");
+  // The square one step from the end of the line, or null if that is off the
+  // board.
+  getSquareBeside({ rows, columns }) {
+    const { boardSize } = this.puzzle;
+    const endSquare = this.state.getEndSquare();
+    const columnIndex = (endSquare % boardSize) + columns;
+    const rowIndex = Math.floor(endSquare / boardSize) + rows;
+    if (columnIndex < 0 || rowIndex < 0 || columnIndex >= boardSize || rowIndex >= boardSize) {
+      return null;
+    }
+    return rowIndex * boardSize + columnIndex;
   }
 
   // The dashed way on that a hint shows.
@@ -330,13 +331,14 @@ export class BoardView {
     this.canPlay = canPlay;
     this.board.classList.toggle("can-play", canPlay);
     if (!canPlay) {
-      this.drag = null;
+      this.endDrag();
     }
   }
 
   // Lets go of a drag, such as when a hint has changed the line under it.
   endDrag() {
     this.drag = null;
+    this.updateFlow();
   }
 
   // Listens for everything a player can do to the board.
@@ -443,15 +445,14 @@ export class BoardView {
         left: startPosition.left + (distanceAcross * step) / stepCount,
         top: startPosition.top + (distanceDown * step) / stepCount,
       };
+      this.drag.position = position;
       const square = this.getSquareAt(position, DRAG_REACH);
       if (square !== null && square !== this.drag.square) {
         this.drag.square = square;
         this.dragTo(square, position);
       }
     }
-    if (this.drag !== null) {
-      this.drag.position = endPosition;
-    }
+    this.updateFlow();
   }
 
   // The drag has reached another square.
@@ -568,16 +569,12 @@ export class BoardView {
   // Moves the end of the line one square. Back over itself is only ever one
   // step, because the arrows cannot jump along the line. A key held down goes on
   // with the same stroke.
-  moveWithArrow({ rows, columns }, isHeldDown) {
-    const { boardSize } = this.puzzle;
+  moveWithArrow(step, isHeldDown) {
     const { line } = this.state;
-    const endSquare = this.state.getEndSquare();
-    const columnIndex = (endSquare % boardSize) + columns;
-    const rowIndex = Math.floor(endSquare / boardSize) + rows;
-    if (columnIndex < 0 || rowIndex < 0 || columnIndex >= boardSize || rowIndex >= boardSize) {
+    const square = this.getSquareBeside(step);
+    if (square === null) {
       return;
     }
-    const square = rowIndex * boardSize + columnIndex;
     // Whether it is the square just before the end of the line.
     const isStepBack = line[line.length - 2] === square;
     if (isStepBack || this.state.canExtendTo(square)) {
@@ -587,7 +584,7 @@ export class BoardView {
       }
       this.onAction({ kind, square });
     } else {
-      this.showBlocked(endSquare);
+      this.showBlocked(this.state.getEndSquare());
     }
   }
 }

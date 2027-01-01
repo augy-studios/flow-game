@@ -43,6 +43,7 @@ node scripts/test-game.mjs       # levels, seeds, moves, scores and replays
 node scripts/test-party.mjs      # the rules of a race
 node scripts/test-pairing.mjs    # connecting devices, with pretend ones
 node scripts/test-api.mjs        # server functions, with a pretend database
+node scripts/test-flow.mjs       # how the line flows across the board
 node scripts/check-precache.mjs  # every file is saved for offline play
 node scripts/check-style.mjs     # the code follows the house style
 ```

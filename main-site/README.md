@@ -14,6 +14,11 @@ runs the files in `api/` as server functions.
 - A hint cuts a wrong line back to where it was right, or shows the way on.
 - On a keyboard: arrow keys, Backspace to undo and H for a hint.
 - Every touch of the board gives a short vibration, on devices that can.
+- The line flows after the finger like liquid, and drains back when it is cut or
+  undone. Nothing moves for players who ask their device for less motion.
+- A solved board stays lit while a shimmer runs from 1 to the last number. Then
+  the score and the button for the next level fill the screen, with the replay
+  below. It starts once it is scrolled into view.
 
 ## Levels
 
@@ -82,7 +87,8 @@ offline are the easiest to fake, which is why they earn less.
 | `js/game-state.js` | One board and what each move does to it. |
 | `js/score.js` | Scores. |
 | `js/solo-game.js`, `progress.js` | Solo levels from start to result. |
-| `js/game-screen.js`, `board-view.js`, `result-panel.js` | The game screen. |
+| `js/game-screen.js`, `board-view.js`, `result-panel.js`, `game-ending.js` | The game screen, and what comes after a game. |
+| `js/flow-line.js`, `flow-motion.js`, `board-drawing.js` | The line, drawn as flowing liquid. |
 | `js/replay-format.js`, `replay-player.js`, `share-replay.js` | Replays. |
 | `js/queue.js`, `api.js` | Sending solved levels to the server. |
 | `js/party-game.js`, `party.js`, `p2p.js`, `qr-code.js` | Parties. |

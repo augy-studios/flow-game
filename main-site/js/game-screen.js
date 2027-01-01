@@ -58,9 +58,10 @@ export function openGame({ kindText, puzzle, leaveLabel, onAction, onLeave }) {
   gameHandlers = { onAction, onLeave };
   getElement("gameKind").textContent = kindText;
   getElement("leaveGameLabel").textContent = leaveLabel;
-  for (const elementId of ["replayPlayers", "replayPanel", "resultPanel", "liveStandings", "resultStandings"]) {
+  for (const elementId of ["replayPlayers", "replayHeading", "replayPanel", "resultPanel", "liveStandings", "resultStandings"]) {
     getElement(elementId).hidden = true;
   }
+  getElement("gameArea").hidden = false;
   getElement("playActions").hidden = false;
   getElement("leaveGameButton").disabled = false;
   showView("gameView");
@@ -73,7 +74,9 @@ export function openReplayBoard({ kindText, puzzle }) {
   stopClock();
   gameHandlers = null;
   getElement("gameKind").textContent = kindText;
+  getElement("gameArea").hidden = false;
   getElement("playActions").hidden = true;
+  getElement("replayHeading").hidden = false;
   getElement("replayPanel").hidden = false;
   if (getElement("gameView").hidden) {
     getElement("resultPanel").hidden = true;
