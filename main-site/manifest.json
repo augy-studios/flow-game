@@ -1,7 +1,7 @@
 {
-    "name": "Flow Game by UwU Apps",
-    "short_name": "Flow Game",
-    "description": "A simple flowgame app; view live flowgame at a glance!",
+    "name": "uwuFlow by UwU Apps",
+    "short_name": "uwuFlow",
+    "description": "Draw one line through every number in order and fill every square.",
     "icons": [{
             "src": "FLG-192.png",
             "type": "image/png",
