@@ -384,6 +384,16 @@ export class BoardView {
     };
   }
 
+  // The nearest place to a position that is not past the middle of an outer
+  // square, so a finger that slides off the board still moves along its edge.
+  keepOnBoard(position) {
+    const furthest = this.puzzle.boardSize - HALF_SQUARE;
+    return {
+      left: Math.min(furthest, Math.max(HALF_SQUARE, position.left)),
+      top: Math.min(furthest, Math.max(HALF_SQUARE, position.top)),
+    };
+  }
+
   // The square at a position, or null outside the board or further than
   // `reach` from the middle of the square.
   getSquareAt(position, reach) {
@@ -426,7 +436,16 @@ export class BoardView {
       return;
     }
     this.board.setPointerCapture(event.pointerId);
-    this.drag = { pointerId: event.pointerId, position, square, hasMoved: false, isTouch };
+    this.drag = {
+      pointerId: event.pointerId,
+      // Where the finger really is, which may be off the board.
+      pointerPosition: position,
+      // The same place, kept on the board.
+      position: this.keepOnBoard(position),
+      square,
+      hasMoved: false,
+      isTouch,
+    };
     for (const nextSquare of way) {
       this.sendMove(nextSquare);
     }
@@ -438,7 +457,7 @@ export class BoardView {
     if (this.drag === null || this.drag.pointerId !== event.pointerId) {
       return;
     }
-    const startPosition = this.drag.position;
+    const startPosition = this.drag.pointerPosition;
     const endPosition = this.getPointerPosition(event);
     const distanceAcross = endPosition.left - startPosition.left;
     const distanceDown = endPosition.top - startPosition.top;
@@ -449,10 +468,12 @@ export class BoardView {
       if (this.drag === null) {
         return;
       }
-      const position = {
+      const pointerPosition = {
         left: startPosition.left + (distanceAcross * step) / stepCount,
         top: startPosition.top + (distanceDown * step) / stepCount,
       };
+      const position = this.keepOnBoard(pointerPosition);
+      this.drag.pointerPosition = pointerPosition;
       this.drag.position = position;
       const square = this.getSquareAt(position, DRAG_REACH);
       if (square !== null && square !== this.drag.square) {
