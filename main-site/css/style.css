@@ -263,9 +263,9 @@
 .number-text {
   fill: var(--board-number);
   font-family: Jua, sans-serif;
+  /* NUMBER_DROP in board-view.js depends on this size. */
   font-size: 0.36px;
   text-anchor: middle;
-  dominant-baseline: central;
   transition: fill 0.15s ease;
 }
 .number-text.is-next,

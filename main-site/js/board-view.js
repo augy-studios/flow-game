@@ -22,6 +22,10 @@ const BOARD_PADDING_PIXELS = 6;
 // Sizes inside the drawing, in squares.
 const NUMBER_RING_RADIUS = 0.28;
 const EMPTY_DOT_RADIUS = 0.15;
+// From the middle of a square down to the bottom of its number: half the height
+// of a digit in Jua (0.715) at the font size in style.css (0.36). Some iPhones
+// ignore dominant-baseline at this size, so the number is placed by hand.
+const NUMBER_DROP = (0.36 * 0.715) / 2;
 
 // While dragging, a square counts once the finger is this close to its middle,
 // so that brushing a corner does nothing.
@@ -178,7 +182,11 @@ export class BoardView {
         cy: middle.top,
         r: NUMBER_RING_RADIUS,
       });
-      const text = createSvgElement("text", { class: "number-text", x: middle.left, y: middle.top });
+      const text = createSvgElement("text", {
+        class: "number-text",
+        x: middle.left,
+        y: middle.top + NUMBER_DROP,
+      });
       text.textContent = numberIndex + 1;
       return { ring, text };
     });
